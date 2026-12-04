@@ -92,7 +92,7 @@ export class ProxyClient extends EventEmitter {
             this.logError(`Bug? Proxy token is not specified in hostConfig.pvtProxyToken`);
             return false;
         }
-        this.logInfo(`Starting proxy client with network mode: ${networkMode}, remote host: ${remoteHost}, remote port: ${remotePort}, token: ${token}`);
+        this.logDebug(`Starting proxy client with network mode: ${networkMode}, remote host: ${remoteHost}, remote port: ${remotePort}, token: ${token}`);
         try {
             if (!(await this.connectToProxy(remoteHost, remotePort))) {
                 this.logError(`Failed to connect to proxy on ${remoteHost}:${remotePort} (network mode: ${networkMode}). Please ensure the proxy is running.`);
@@ -432,7 +432,7 @@ export class ProxyClient extends EventEmitter {
 
     private connectToProxy(host: string, port: number): Promise<boolean> {
         return new Promise((resolve) => {
-            this.logInfo(`Attempting to connect to proxy on ${host}:${port}...`);
+            this.logDebug(`Attempting to connect to proxy on ${host}:${port}...`);
             const socket = new net.Socket();
             // host is not always loopback -- WSL, Docker and SSH probe hosts make this a real
             // network link, where Nagle plus the peer's delayed ACK stalls small writes.
@@ -453,7 +453,7 @@ export class ProxyClient extends EventEmitter {
                 this.handleProxyData(data);
             });
             socket.on("close", () => {
-                this.logInfo("Proxy connection closed");
+                this.logDebug("Proxy connection closed");
                 this.stopHeartbeat();
                 this.socket = null;
                 this.failPendingCommands(new Error("Proxy connection closed"));

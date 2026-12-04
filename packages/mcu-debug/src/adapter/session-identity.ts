@@ -64,8 +64,9 @@ export function adapterIdentityLine(id: AdapterIdentity): string {
     // itself calls the second one "Probe Agent", "Proxy Agent" and "proxy server" in roughly equal
     // measure. Leading with a shared prefix also makes a version difference between them visible at a
     // glance, which is the thing the version check would otherwise report far from here.
-    let line = `MCU-Debug ${id.version} (${id.build}) — debug adapter, pid ${id.pid}, up ${fmtDuration(id.uptimeSec)}${nth}.`;
+    let line = `MCU-Debug ${id.version} (${id.build}) — debug adapter, pid ${id.pid}.`;
     if (reused) {
+        line += ` up ${fmtDuration(id.uptimeSec)}${nth}.`;
         line +=
             ` NOTE: this adapter was already running, so it may predate your last build.` +
             ` That is what "debugServer" in launch.json does — VS Code attaches to an existing adapter instead of starting one.`;

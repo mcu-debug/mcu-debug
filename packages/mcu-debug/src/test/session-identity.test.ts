@@ -24,7 +24,7 @@ function agent(over: Partial<Parameters<typeof agentIdentityLine>[0]> = {}) {
 test("a freshly started adapter names itself and says nothing more", () => {
     const line = adapter();
     assert.match(line, /MCU-Debug 0\.1\.18 \(abc1234\)/);
-    assert.match(line, /debug adapter, pid 31022, up 2s\./);
+    assert.match(line, /debug adapter, pid 31022\./);
     assert.doesNotMatch(line, /NOTE/, "a normal session must not carry a warning");
 });
 

@@ -192,7 +192,6 @@ export class GDBServerSession extends EventEmitter {
             this.matchRegex = this.serverController.initMatch();
 
             if (this.proxyClient) {
-                this.session.handleMsg(GdbEventNames.Stdout, "Starting gdb-server via proxy...\n");
                 try {
                     this.proxyClient.on("streamStarted", (data: TcpPortDef) => {
                         if (data.name.startsWith("gdb")) {
