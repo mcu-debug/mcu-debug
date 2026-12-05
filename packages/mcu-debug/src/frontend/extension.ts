@@ -786,20 +786,15 @@ export class MCUDebugExtension {
                     vscode.window.showErrorMessage(`Could not open SWO TCP port ${e.body.port} ${e} after ${src.nTries} tries`);
                 },
             );
-            Reporting.sendEvent("SWO", { Source: "Socket" });
             return;
         } else if (e.body.type === "fifo") {
             mySession.swoSource = new FifoSWOSource(e.body.path);
-            Reporting.sendEvent("SWO", { Source: "FIFO" });
         } else if (e.body.type === "file") {
             mySession.swoSource = new FileSWOSource(e.body.path);
-            Reporting.sendEvent("SWO", { Source: "File" });
         } else if (e.body.type === "serial") {
             mySession.swoSource = new SerialSWOSource(e.body.device, e.body.baudRate);
-            Reporting.sendEvent("SWO", { Source: "Serial" });
         } else if (e.body.type === "usb") {
             mySession.swoSource = new UsbSWOSource(e.body.device, e.body.port);
-            Reporting.sendEvent("SWO", { Source: "USB" });
         }
 
         this.initializeSWO(e.session, e.body.args);

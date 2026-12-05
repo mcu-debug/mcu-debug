@@ -7,7 +7,7 @@ trust than your data.
 
 > [!IMPORTANT]
 > We request you to have telemetry enabled. It will give us enormous insight for improving our
-> project and conserver our resources. Just the fact that people are using our project is enough
+> project and conserve our resources. Just the fact that people are using our project is enough
 > for us to stay motivated.
 
 ## What we collect
@@ -34,6 +34,7 @@ Common properties attached to every event:
 
 ## What we do **not** collect
 
+- No error reports, exception messages, or stack traces
 - No file paths, workspace names, or source code
 - No device/chip identifiers, ELF names, or symbol data
 - No host names, IP addresses, ports, SSH targets, or tokens
@@ -56,6 +57,11 @@ Any one of these disables it:
 - **For the command-line tool** — set the environment variable `DO_NOT_TRACK=1`, or
   `MCU_DEBUG_TELEMETRY=0`. When telemetry is off, the extension deletes any queued CLI events
   instead of sending them.
+
+## Event catalog
+
+The same events are listed in machine-readable form in [`telemetry.json`](telemetry.json), which
+VS Code includes in the output of `code --telemetry`.
 
 ## Where it goes
 

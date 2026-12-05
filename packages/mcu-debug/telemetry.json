@@ -1,0 +1,35 @@
+{
+  "events": {
+    "mcu-debug.mcu-debug/session-started": {
+      "owner": "mcu-debug",
+      "comment": "A debug session started. Records which features the configuration uses, never its content (no paths, hosts, or device names).",
+      "id": { "classification": "SystemMetaData", "purpose": "FeatureInsight", "comment": "Random per-session id, used to pair with session-ended." },
+      "origin": { "classification": "SystemMetaData", "purpose": "FeatureInsight", "comment": "How the session was started: vscode-debug, vscode-panel, tui, headless, or terminal." },
+      "servertype": { "classification": "SystemMetaData", "purpose": "FeatureInsight", "comment": "GDB-server type, e.g. jlink, openocd, probe-rs, pyocd." },
+      "rtos": { "classification": "SystemMetaData", "purpose": "FeatureInsight", "comment": "Configured RTOS name, or none." },
+      "multicore": { "classification": "SystemMetaData", "purpose": "FeatureInsight", "comment": "Present when chainedConfigurations is used." },
+      "swo": { "classification": "SystemMetaData", "purpose": "FeatureInsight", "comment": "Present when SWO is enabled." },
+      "rtt": { "classification": "SystemMetaData", "purpose": "FeatureInsight", "comment": "Present when RTT is enabled." },
+      "builtinRtt": { "classification": "SystemMetaData", "purpose": "FeatureInsight", "comment": "Present when the built-in RTT implementation is used." },
+      "graphing": { "classification": "SystemMetaData", "purpose": "FeatureInsight", "comment": "Present when graphing is configured." },
+      "serial": { "classification": "SystemMetaData", "purpose": "FeatureInsight", "comment": "Present when serial ports are configured." },
+      "liveWatch": { "classification": "SystemMetaData", "purpose": "FeatureInsight", "comment": "Present when Live Watch is enabled." },
+      "remoteProbe": { "classification": "SystemMetaData", "purpose": "FeatureInsight", "comment": "auto or ssh when remote-probe support is used. Never a host or address." }
+    },
+    "mcu-debug.mcu-debug/session-ended": {
+      "owner": "mcu-debug",
+      "comment": "A debug session ended.",
+      "id": { "classification": "SystemMetaData", "purpose": "FeatureInsight", "comment": "Random per-session id, pairs with session-started." },
+      "durationSec": { "classification": "SystemMetaData", "purpose": "FeatureInsight", "isMeasurement": true, "comment": "Session length in seconds." }
+    }
+  },
+  "commonProperties": {
+    "remote": { "classification": "SystemMetaData", "purpose": "FeatureInsight", "comment": "VS Code remote kind: local, wsl, ssh-remote, dev-container, ..." },
+    "uiKind": { "classification": "SystemMetaData", "purpose": "FeatureInsight", "comment": "Desktop or Web." },
+    "appHost": { "classification": "SystemMetaData", "purpose": "FeatureInsight", "comment": "Where VS Code is hosted, e.g. desktop." },
+    "mode": { "classification": "SystemMetaData", "purpose": "FeatureInsight", "comment": "vscode or cli." },
+    "environment": { "classification": "SystemMetaData", "purpose": "FeatureInsight", "comment": "production or development build." },
+    "extension": { "classification": "SystemMetaData", "purpose": "FeatureInsight", "comment": "Id of the extension that sent the event." },
+    "extensionVersion": { "classification": "SystemMetaData", "purpose": "FeatureInsight", "comment": "Version of the extension that sent the event." }
+  }
+}

@@ -29,15 +29,10 @@ class PostHogSender implements vscode.TelemetrySender {
         this.schedule();
     }
 
-    sendErrorData(error: Error, data?: Record<string, any>): void {
-        this.buffer.push({
-            event: "error",
-            distinctId: this.distinctId(),
-            timestamp: new Date().toISOString(),
-            properties: { ...(data ?? {}), name: error.name, message: error.message },
-        });
-        this.schedule();
-    }
+    // We do not collect error telemetry: the logger is created with `ignoreUnhandledErrors: true`
+    // and we never call logError(). Error messages routinely carry file paths, which TELEMETRY.md
+    // promises we never send, so drop anything that somehow arrives here.
+    sendErrorData(_error: Error, _data?: Record<string, any>): void {}
 
     private schedule(): void {
         if (this.timer) return;
@@ -73,6 +68,9 @@ export class Reporting {
         Reporting.environment = isDev ? "development" : "production";
         Reporting.sender = new PostHogSender(() => machineId, Reporting.apiKey);
         Reporting.logger = vscode.env.createTelemetryLogger(Reporting.sender, {
+            // Otherwise VS Code forwards every uncaught extension-host exception to our sender,
+            // bypassing the `mcu-debug.enableTelemetry` opt-out and possibly leaking paths.
+            ignoreUnhandledErrors: true,
             additionalCommonProperties: {
                 remote: vscode.env.remoteName ?? "local",
                 uiKind: vscode.UIKind[vscode.env.uiKind],
