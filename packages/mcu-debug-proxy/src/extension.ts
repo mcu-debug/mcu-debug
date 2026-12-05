@@ -502,6 +502,19 @@ export function activate(context: vscode.ExtensionContext) {
         }),
     ];
     context.subscriptions.push(...disposables);
+
+    // Tell mcu-debug we have arrived. It also pings us when it activates; this covers the other
+    // order, which is the normal one when the extension pack is installed from a remote window:
+    // mcu-debug lands on the remote and activates first, and we are installed locally afterwards.
+    // Without this it could only find out by polling, and it would tell the user we were missing
+    // while VS Code was still installing us. Must match PROXY_HELLO_CMD in mcu-debug's
+    // proxy-ext-policy.ts (the packages share no source). Failure is normal and harmless:
+    // mcu-debug may not be active yet (it pings us when it is) or not installed at all.
+    vscode.commands.executeCommand("mcu-debug.proxyHello", { version: extVersion }).then(
+        () => trace("hello.sent", { version: extVersion }),
+        (err) => trace("hello.unanswered", { error: `${err}` }),
+    );
+
     return {
         resolveNetworkMode,
         computeLaunchPolicy,

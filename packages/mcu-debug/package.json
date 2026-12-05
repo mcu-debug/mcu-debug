@@ -48,11 +48,7 @@
           "mcu-debug.enableTelemetry": {
             "type": "boolean",
             "default": true,
-            "tags": [
-              "telemetry",
-              "usesOnlineServices"
-            ],
-            "markdownDescription": "Enable anonymous usage telemetry for MCU-Debug. Has no effect when VS Code's `#telemetry.telemetryLevel#` is `off`. See [what is collected](https://github.com/mcu-debug/mcu-debug/blob/main/packages/mcu-debug/TELEMETRY.md)."
+            "description": "Enable Telemetry for the Mcu-Debug Extension."
           },
           "mcu-debug.dbgServerLogfile": {
             "type": [

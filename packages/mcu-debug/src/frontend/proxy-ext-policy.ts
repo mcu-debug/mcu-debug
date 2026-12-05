@@ -24,6 +24,29 @@ export const PROXY_PING_CMD = "mcu-debug-proxy.ping";
  *  both on the UI side, which in a remote window is a different machine from this one. */
 export const PROXY_STATUS_CMD = "mcu-debug-proxy.proxyStatus";
 export const PROXY_NAME = "MCU-Debug Proxy Server";
+/**
+ * Registered by *this* extension and called by the proxy extension when it activates, passing
+ * the same `{ version }` its ping returns. It lets the proxy tell us it has arrived, instead of
+ * us only polling for it. The proxy extension has its own copy of this string (the two packages
+ * share no source), so keep them in step.
+ */
+export const PROXY_HELLO_CMD = "mcu-debug.proxyHello";
+
+/** What the proxy says about itself, from either its ping reply or its hello. */
+export interface ProxyIdentity {
+    version: string;
+}
+
+/**
+ * Validate a ping reply or hello payload. `undefined` means "not a proxy we understand" -- an
+ * older proxy, or an unrelated caller -- and must be treated the same as no answer.
+ */
+export function parseProxyIdentity(x: unknown): ProxyIdentity | undefined {
+    if (x && typeof x === "object" && typeof (x as { version?: unknown }).version === "string" && (x as { version: string }).version) {
+        return { version: (x as { version: string }).version };
+    }
+    return undefined;
+}
 
 /**
  * Does this debug configuration need the UI-side proxy extension?

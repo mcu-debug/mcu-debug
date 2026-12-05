@@ -1,6 +1,6 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import { compareVersions, isPreReleaseVersion, needsProxyExtension, shouldPinInstall } from "../frontend/proxy-ext-policy";
+import { compareVersions, isPreReleaseVersion, needsProxyExtension, parseProxyIdentity, shouldPinInstall } from "../frontend/proxy-ext-policy";
 
 describe("needsProxyExtension", () => {
     it("says no when hostConfig is absent or switched off", () => {
@@ -91,5 +91,19 @@ describe("shouldPinInstall", () => {
     it("does nothing when the versions match or cannot be compared", () => {
         assert.equal(shouldPinInstall("0.1.15", "0.1.15"), false);
         assert.equal(shouldPinInstall("weird", "0.1.15"), false);
+    });
+});
+
+describe("parseProxyIdentity", () => {
+    it("accepts the { version } shape that ping and hello both send", () => {
+        assert.deepEqual(parseProxyIdentity({ version: "0.2.0" }), { version: "0.2.0" });
+        // Extra fields from a newer proxy are ignored, not rejected.
+        assert.deepEqual(parseProxyIdentity({ version: "0.2.0", extra: 1 }), { version: "0.2.0" });
+    });
+
+    it("rejects anything else, which callers must treat as no answer", () => {
+        for (const bad of [undefined, null, "0.2.0", 42, {}, { version: 2 }, { version: "" }]) {
+            assert.equal(parseProxyIdentity(bad), undefined, JSON.stringify(bad));
+        }
     });
 });

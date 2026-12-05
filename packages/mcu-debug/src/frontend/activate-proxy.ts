@@ -19,19 +19,36 @@ import { getHelperExecutable } from "../adapter/servers/common";
 // `--status` document is a wire type, and hand-writing it here is how the two ends drift.
 import { StatusReport } from "@mcu-debug/shared/proxy-protocol/StatusReport";
 import { StatusInfo } from "@mcu-debug/shared/proxy-protocol/StatusInfo";
-import { compareVersions, isPreReleaseVersion, PROXY_EXT_ID, PROXY_NAME, PROXY_PING_CMD, PROXY_STATUS_CMD, shouldPinInstall } from "./proxy-ext-policy";
+import {
+    compareVersions,
+    isPreReleaseVersion,
+    parseProxyIdentity,
+    PROXY_EXT_ID,
+    PROXY_HELLO_CMD,
+    PROXY_NAME,
+    PROXY_PING_CMD,
+    PROXY_STATUS_CMD,
+    ProxyIdentity,
+    shouldPinInstall,
+} from "./proxy-ext-policy";
 
 export { needsProxyExtension } from "./proxy-ext-policy";
 
 const OUR_EXT_ID = "mcu-debug.mcu-debug";
 const NAG_DISMISSED_KEY = "mcu-debug.proxyInstallPrompt.dismissed";
+/** The version of us that last ran the activation-time prompt. See {@link promptProxyInstallOnce}. */
+const NAG_LAST_VERSION_KEY = "mcu-debug.proxyInstallPrompt.lastVersion";
+/** How long the activation-time prompt waits for the proxy to show up before asking. */
+const NAG_GRACE_MS = 30_000;
+const NAG_POLL_MS = 5_000;
 
-interface PingResult {
-    version: string;
-}
+type PingResult = ProxyIdentity;
 
 /** Set once the proxy has answered, so the hot path costs nothing after the first success. */
 let proxyReachable = false;
+
+/** Anyone currently waiting in {@link waitForProxyArrival}; resolved by the proxy's hello. */
+let helloWaiters: ((id: PingResult) => void)[] = [];
 
 /**
  * Trace every decision on the way to installing the proxy.
@@ -61,10 +78,11 @@ function trace(step: string, meta: Record<string, unknown> = {}) {
  */
 async function pingProxy(): Promise<PingResult | undefined> {
     try {
-        const res = await vscode.commands.executeCommand<PingResult | undefined>(PROXY_PING_CMD);
-        if (res && typeof res.version === "string") {
-            trace("ping.ok", { version: res.version });
-            return res;
+        const res = await vscode.commands.executeCommand<unknown>(PROXY_PING_CMD);
+        const id = parseProxyIdentity(res);
+        if (id) {
+            trace("ping.ok", { version: id.version });
+            return id;
         }
         // Answered, but not with what we expect -- an older proxy, or someone else's command.
         trace("ping.unexpected-reply", { reply: JSON.stringify(res) });
@@ -126,6 +144,76 @@ function installedVersionForLog(): string {
     return ext ? `${ext.packageJSON.version}${ext.isActive ? "" : " (not yet active)"}` : "not visible from this host";
 }
 
+/**
+ * Register {@link PROXY_HELLO_CMD}, which the proxy calls as soon as it activates.
+ *
+ * Detection used to be pull-only: we pinged at our activation, and if the proxy was not there
+ * yet we told the user it was missing. That is wrong exactly when it matters most -- installing
+ * the pack from a WSL/container/SSH window puts us on the remote first and the UI-side proxy on
+ * the local machine *afterwards*, so our ping lands while VS Code is still installing it. With
+ * the hello, whichever of the two activates second reaches the other: our ping finds an
+ * already-active proxy, or the proxy's hello finds an already-active us.
+ *
+ * Deliberately not in `contributes.commands` or `activationEvents`. A hello that arrives before
+ * we are active just fails on the proxy's side, which is fine: our own activation pings.
+ */
+export function registerProxyHello(context: vscode.ExtensionContext): void {
+    context.subscriptions.push(
+        vscode.commands.registerCommand(PROXY_HELLO_CMD, (arg: unknown) => {
+            const id = parseProxyIdentity(arg);
+            if (!id) {
+                trace("hello.unexpected", { arg: JSON.stringify(arg) });
+                return;
+            }
+            trace("hello.received", { version: id.version, waiters: helloWaiters.length });
+            proxyReachable = true;
+            const waiters = helloWaiters;
+            helloWaiters = [];
+            waiters.forEach((w) => w(id));
+        }),
+    );
+}
+
+/**
+ * Wait for the proxy to turn up: whichever comes first of its hello, or a ping that answers.
+ *
+ * The polling is a backstop, not the main mechanism. A proxy installed mid-session normally
+ * activates on `onStartupFinished` and says hello, but a ping also activates it (via its
+ * `onCommand:` event), which covers any case where it is installed but was never activated.
+ */
+async function waitForProxyArrival(timeoutMs: number, pollMs: number): Promise<PingResult | undefined> {
+    const start = Date.now();
+    let onHello: ((id: PingResult) => void) | undefined;
+    const hello = new Promise<PingResult>((resolve) => {
+        onHello = resolve;
+        helloWaiters.push(resolve);
+    });
+    try {
+        while (true) {
+            const pong = await pingProxy();
+            if (pong) {
+                trace("arrival.ping", { afterMs: Date.now() - start });
+                return pong;
+            }
+            const left = timeoutMs - (Date.now() - start);
+            if (left <= 0) {
+                trace("arrival.timed-out", { afterMs: Date.now() - start });
+                return undefined;
+            }
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            const tick = new Promise<undefined>((r) => (timer = setTimeout(() => r(undefined), Math.min(pollMs, left))));
+            const got = await Promise.race([hello, tick]);
+            clearTimeout(timer);
+            if (got) {
+                trace("arrival.hello", { afterMs: Date.now() - start, version: got.version });
+                return got;
+            }
+        }
+    } finally {
+        helloWaiters = helloWaiters.filter((w) => w !== onHello);
+    }
+}
+
 type InstallOutcome = "verified" | "installed-not-answering" | "failed";
 
 /**
@@ -151,6 +239,18 @@ type InstallOutcome = "verified" | "installed-not-answering" | "failed";
 async function tryInstallProxy(ourVersion: string): Promise<InstallOutcome> {
     const options = { installPreReleaseVersion: isPreReleaseVersion(ourVersion), enable: true };
     trace("install.begin", { ourVersion, preRelease: options.installPreReleaseVersion });
+
+    // Ask once more before installing. A dialog can sit open for a long time, and the pack may
+    // have finished installing the proxy meanwhile -- installing it again on top of VS Code's
+    // own install is exactly the race that produces a burst of unexplained error notifications.
+    const already = await pingProxy();
+    if (already) {
+        trace("install.already-present", { version: already.version });
+        if (already.version !== ourVersion) {
+            void reportVersionMismatch(already.version, ourVersion);
+        }
+        return "verified";
+    }
 
     let installedSomething = false;
     for (const id of [PROXY_EXT_ID, `${PROXY_EXT_ID}@${ourVersion}`]) {
@@ -328,11 +428,18 @@ export async function promptProxyInstallOnce(context: vscode.ExtensionContext): 
         trace("nag.suppressed", { reason: "dont-ask-again" });
         return;
     }
-    trace("nag.begin", { remote: vscode.env.remoteName ?? "local" });
     const ourVersion = context.extension.packageJSON.version as string;
-    // Short wait, not a single ping: this runs during our own activation, and the proxy may not
-    // have activated yet on its host. A false negative here nags someone who already has it.
-    const pong = await waitForProxy(4, 500);
+    // First activation of this version -- a fresh install or an update -- is when the pack may
+    // still be installing the proxy on the local side. Never ask then: a "not installed" prompt
+    // while VS Code is installing it is wrong, and pressing Install starts a second, racing
+    // install. If the proxy really is missing, ensureProxyForLaunch says so at F5.
+    const firstActivation = context.globalState.get<string>(NAG_LAST_VERSION_KEY) !== ourVersion;
+    await context.globalState.update(NAG_LAST_VERSION_KEY, ourVersion);
+    trace("nag.begin", { remote: vscode.env.remoteName ?? "local", firstActivation });
+    // A long, quiet wait rather than a quick ping: the proxy may not have activated yet on its
+    // host, and a false negative here nags someone who already has it. The hello usually ends
+    // this early; the timeout only matters when the proxy really is absent.
+    const pong = await waitForProxyArrival(NAG_GRACE_MS, NAG_POLL_MS);
     if (pong) {
         proxyReachable = true;
         trace("nag.not-needed", { reason: "already-installed", version: pong.version });
@@ -341,6 +448,10 @@ export async function promptProxyInstallOnce(context: vscode.ExtensionContext): 
             // just set, so a skew found at activation would otherwise never be mentioned.
             void reportVersionMismatch(pong.version, ourVersion);
         }
+        return;
+    }
+    if (firstActivation) {
+        trace("nag.deferred", { reason: "first-activation-of-version" });
         return;
     }
     const choice = await vscode.window.showInformationMessage(

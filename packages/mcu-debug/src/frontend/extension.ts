@@ -37,7 +37,7 @@ import { getWSLNetworkingMode, ProvisioningResults, ProxyProvisionRequest, setDe
 import { createRTTSource, handleRTTConfigureEvent } from "../common/rtt-source";
 import { AICockpit } from "./ai-cockpit";
 import { mkdirSync, writeFileSync, existsSync, readFileSync } from "fs";
-import { checkProxyCommand, probeAgentStatusCommand, promptProxyInstallOnce } from "./activate-proxy";
+import { checkProxyCommand, probeAgentStatusCommand, promptProxyInstallOnce, registerProxyHello } from "./activate-proxy";
 interface SVDInfo {
     expression: RegExp;
     path: string;
@@ -1067,6 +1067,10 @@ export async function activate(context: vscode.ExtensionContext) {
         MCUDebugChannel.createDebugChannel();
         logger.add(new VscodeOutputChannelTransport(MCUDebugChannel.outputChannel, { level: "debug" }));
 
+        // Registered in every window, before anything waits on it: the proxy announces itself
+        // through this the moment it activates, which may be well after us when the pack is
+        // still installing it.
+        registerProxyHello(context);
         // Nudge the user to install the companion proxy extension before anything depends on
         // it -- the failure this avoids is discovering it is missing at the moment F5 is
         // pressed. Remote windows only: a local window starts the agent from our own bin/ and
