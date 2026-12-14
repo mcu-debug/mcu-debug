@@ -512,7 +512,15 @@ export function activate(context: vscode.ExtensionContext) {
     // mcu-debug may not be active yet (it pings us when it is) or not installed at all.
     vscode.commands.executeCommand("mcu-debug.proxyHello", { version: extVersion }).then(
         () => trace("hello.sent", { version: extVersion }),
-        (err) => trace("hello.unanswered", { error: `${err}` }),
+        (err) => {
+            // "not found" is the normal case in a remote window: the local UI host starts well
+            // before the remote one has activated mcu-debug. Its activation ping covers it.
+            if (/not found/i.test(`${err}`)) {
+                trace("hello.early", { note: "mcu-debug not active yet; its activation ping covers this" });
+            } else {
+                trace("hello.unanswered", { error: `${err}` });
+            }
+        },
     );
 
     return {
