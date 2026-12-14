@@ -1848,6 +1848,7 @@ export class GDBDebugSession extends SeqDebugSession {
         const isReset = this.args.pvtSessionMode === SessionMode.Reset;
         const isLaunch = this.args.pvtSessionMode === SessionMode.Launch;
         let needsDelay = false;
+        let stateChanged = 0;
 
         try {
             const swoRttCommands = this.serverSession.serverController.swoAndRTTCommands();
@@ -1872,6 +1873,22 @@ export class GDBDebugSession extends SeqDebugSession {
                 commands.push(...cmds);
                 needsContinue = true;
                 needsDelay = cmds.length > 0;
+                if (needsDelay) {
+                    // If there are commands in postStartSession, they can change the state of the debugger and
+                    // some things like step/stepi may need a longer wait to complete.
+                    this.gdbInstance.once("running", () => {
+                        if (this.args.debugFlags.anyFlags) {
+                            this.handleMsg(Stderr, `mcu-debug: State changed to running after during post Start/Reset session commands\n`);
+                        }
+                        stateChanged++;
+                    });
+                    this.gdbInstance.once("stopped", () => {
+                        if (this.args.debugFlags.anyFlags) {
+                            this.handleMsg(Stderr, `mcu-debug: State changed to stopped after during post Start/Reset session commands\n`);
+                        }
+                        stateChanged--;
+                    });
+                }
             } else {
                 // Standard Debug
                 // If breakAfterReset is true -> Stay Stopped (needsContinue = false)
@@ -1901,7 +1918,18 @@ export class GDBDebugSession extends SeqDebugSession {
         this.suppressStoppedEvents = false;
 
         if (needsDelay) {
-            await new Promise((resolve) => setTimeout(resolve, 100)); // Small delay to allow GDB to process commands
+            await new Promise((resolve) => setTimeout(resolve, 200)); // Small delay to allow GDB & gdb-server to process commands
+            if (stateChanged != 0) {
+                if (this.args.debugFlags.anyFlags) {
+                    this.handleMsg(Stderr, `mcu-debug: Waiting additional time for Start/Reset session commands to complete\n`);
+                }
+                let delay = 0;
+                // Wait until stateChanged becomes 0 (settled down) or we reach the maximum delay
+                while (delay < 1000 && stateChanged != 0) {
+                    await new Promise((resolve) => setTimeout(resolve, 100));
+                    delay += 100;
+                }
+            }
         }
         if (needsContinue) {
             this.sendContinueWhenPossible().catch((e) => {
