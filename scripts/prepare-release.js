@@ -437,7 +437,9 @@ function main() {
                 ["mcu-debug", mainVsix],
             ]) {
                 log(`Publishing ${name} to Open VSX...`);
-                runCmd(["npx", "ovsx", "publish", vsix], { OVSX_PAT: ovsxPat });
+                // --skip-duplicate: resumable, like the Marketplace loop above. No --pre-release:
+                // pre-releases only reach this loop via --vsx-force, which publishes them as stable.
+                runCmd(["npx", "ovsx", "publish", vsix, "--skip-duplicate"], { OVSX_PAT: ovsxPat });
             }
         }
     } else {
