@@ -88,32 +88,41 @@ export class Reporting {
         // Flush anything the command-line tool parked while the extension wasn't running.
         void Reporting.flushCliQueue(machineId);
 
-        // Tell the user, once, that telemetry is on and how to turn it off.
+        // Tell the user that telemetry is on until they explicitly allow or disable it.
         void Reporting.maybeShowFirstRunNotice(context);
     }
 
     private static readonly NOTICE_SHOWN_KEY = "mcu-debug.telemetryNoticeShown";
     private static readonly TELEMETRY_DOC_URL = "https://github.com/mcu-debug/mcu-debug/blob/main/packages/mcu-debug/TELEMETRY.md";
 
-    /** One-time, non-modal heads-up that telemetry is active, with quick links to details/opt-out. */
+    /** Non-modal heads-up that telemetry is active; repeats on activation until the user allows or disables it. */
     private static async maybeShowFirstRunNotice(context: vscode.ExtensionContext): Promise<void> {
         if (context.globalState.get<boolean>(Reporting.NOTICE_SHOWN_KEY)) return;
         // Don't nag people who already have telemetry off; if they enable it later they'll see it then.
         if (!Reporting.enabled()) return;
-        // Mark shown up front so an ignored dialog never nags twice.
-        await context.globalState.update(Reporting.NOTICE_SHOWN_KEY, true);
 
+        const allow = "Allow";
         const details = "What's collected";
         const disable = "Disable";
-        const choice = await vscode.window.showInformationMessage(
-            "MCU-Debug sends anonymous usage telemetry (which features and GDB-server types are used) to help guide development. No source, file paths, device names, or personal data are collected.",
-            details,
-            disable,
-        );
-        if (choice === details) {
-            void vscode.env.openExternal(vscode.Uri.parse(Reporting.TELEMETRY_DOC_URL));
-        } else if (choice === disable) {
-            await vscode.workspace.getConfiguration("mcu-debug").update("enableTelemetry", false, vscode.ConfigurationTarget.Global);
+        while (Reporting.enabled()) {
+            const choice = await vscode.window.showInformationMessage(
+                "Help improve MCU-Debug! Anonymous usage telemetry (features and GDB-server types used) helps guide development. No source code, file paths, device names, or personal data are collected.",
+                allow,
+                details,
+                disable,
+            );
+            if (choice === details) {
+                void vscode.env.openExternal(vscode.Uri.parse(Reporting.TELEMETRY_DOC_URL));
+                continue;
+            }
+            if (choice === allow) {
+                await context.globalState.update(Reporting.NOTICE_SHOWN_KEY, true);
+            } else if (choice === disable) {
+                await vscode.workspace.getConfiguration("mcu-debug").update("enableTelemetry", false, vscode.ConfigurationTarget.Global);
+                await context.globalState.update(Reporting.NOTICE_SHOWN_KEY, true);
+            }
+            // Dismissing without choosing leaves NOTICE_SHOWN_KEY unset so it appears again on next activation.
+            return;
         }
     }
 

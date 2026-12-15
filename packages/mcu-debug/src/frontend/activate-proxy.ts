@@ -602,7 +602,8 @@ export async function probeAgentStatusCommand(context: vscode.ExtensionContext):
     if (instances.length === 0) {
         // Not a problem. The agent is started on demand and exits when idle, so "none" is
         // the normal state between debug sessions.
-        void vscode.window.showInformationMessage(`No Probe Agent is running. One starts automatically when a debug session needs it. (${source})`);
+        const logNote = report?.log_dir ? ` Logs: ${report.log_dir}` : "";
+        void vscode.window.showInformationMessage(`No Probe Agent is running. One starts automatically when a debug session needs it.${logNote} (${source})`);
         return;
     }
 
@@ -623,7 +624,8 @@ export async function probeAgentStatusCommand(context: vscode.ExtensionContext):
             i.serial_ports?.length ? `${i.serial_ports.length} serial port(s)` : undefined,
             i.exe?.replaced_since_start ? "EXECUTABLE REPLACED since start" : undefined,
         ];
-        return parts.filter(Boolean).join("  •  ");
+        const summary = parts.filter(Boolean).join("  •  ");
+        return i.log_file ? `${summary}\n    log: ${i.log_file}` : summary;
     });
 
     const stale = instances.filter((i) => i.exe?.replaced_since_start);

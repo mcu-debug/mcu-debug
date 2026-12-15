@@ -1234,6 +1234,7 @@ mod exe_status_tests {
             serde_json::from_str(json).expect("a pre-exe status reply must parse");
         assert_eq!(info.exe, ExeStatus::default());
         assert!(!info.exe.replaced_since_start);
+        assert_eq!(info.log_file, None);
     }
 }
 

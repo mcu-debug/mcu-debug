@@ -215,13 +215,35 @@ fn resolve_token(supplied: Option<&str>) -> Result<String> {
 /// next to the log of the same run. Anyone hunting a session wants both, and having
 /// them in different directories is how one of them goes unnoticed.
 pub(crate) fn resolve_log_dir(args: &ProxyArgs) -> PathBuf {
-    args.log_dir
+    let dir = args
+        .log_dir
         .clone()
         .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("mcu-debug").join("proxy-logs"))
+        .unwrap_or_else(|| std::env::temp_dir().join("mcu-debug").join("proxy-logs"));
+    if dir.is_relative() {
+        std::env::current_dir().map(|cwd| cwd.join(&dir)).unwrap_or(dir)
+    } else {
+        dir
+    }
 }
 
-fn init_logging(args: &ProxyArgs) -> Option<LoggerHandle> {
+/// Build the `flexi_logger` [`FileSpec`] and the exact active log file path it writes to.
+///
+/// `Naming::Timestamps` always writes live records to `rCURRENT` (and renames it to a
+/// timestamped archive on daily rotation before opening a fresh `rCURRENT`), so this path
+/// stays current for the lifetime of the proxy.
+fn build_log_file_spec(log_dir: PathBuf, launch_id: String) -> (FileSpec, PathBuf) {
+    let file_spec = FileSpec::default()
+        .directory(log_dir)
+        .basename("proxy-helper")
+        .discriminant(launch_id)
+        .suppress_timestamp()
+        .suffix("log");
+    let log_file = file_spec.as_pathbuf(Some("rCURRENT"));
+    (file_spec, log_file)
+}
+
+fn init_logging(args: &ProxyArgs) -> Option<(LoggerHandle, PathBuf)> {
     let log_dir = resolve_log_dir(args);
 
     let ts = SystemTime::now()
@@ -229,6 +251,7 @@ fn init_logging(args: &ProxyArgs) -> Option<LoggerHandle> {
         .unwrap_or_default()
         .as_secs();
     let launch_id = format!("{}-{}", std::process::id(), ts);
+    let (file_spec, log_file) = build_log_file_spec(log_dir, launch_id);
 
     let logger = match Logger::try_with_env_or_str(if args.debug { "debug" } else { "info" }) {
         Ok(logger) => logger,
@@ -242,13 +265,7 @@ fn init_logging(args: &ProxyArgs) -> Option<LoggerHandle> {
     // connection fails identically as fast as it can be asked -- OpenOCD in that state fills a log
     // faster than it can be read -- and the count plus the span is the part worth keeping.
     .filter(Box::new(crate::common::log_dedup::DedupFilter::new()))
-    .log_to_file(
-        FileSpec::default()
-            .directory(log_dir)
-            .basename("proxy-helper")
-            .discriminant(launch_id)
-            .suffix("log"),
-    )
+    .log_to_file(file_spec)
     // Rotation and cleanup act *within* one launch's family of files, which is what the unique
     // `discriminant` above scopes them to -- so this bounds a proxy that stays up for weeks and
     // rotates nightly, and does nothing at all about the far more common case of many short
@@ -262,7 +279,7 @@ fn init_logging(args: &ProxyArgs) -> Option<LoggerHandle> {
     });
 
     match logger.start() {
-        Ok(handle) => Some(handle),
+        Ok(handle) => Some((handle, log_file)),
         Err(e) => {
             eprintln!("Logger initialization failed, continuing without file logger: {}", e);
             None
@@ -336,7 +353,7 @@ fn run_admin_client(args: &ProxyArgs) -> Result<()> {
     // never have to remember which instance name you used. `--shutdown` targets
     // the single resolved instance unless `--all` fans out to every instance.
     if args.status {
-        return print_status_all();
+        return print_status_all(args);
     }
     if args.shutdown && args.all {
         return shutdown_all();
@@ -509,13 +526,17 @@ fn print_close_serial(results: Vec<CloseSerialResult>) -> Result<()> {
 pub struct StatusReport {
     /// Number of instances that answered a status query (i.e. are actually running).
     pub count: usize,
+    /// Directory where proxy logs are written by default, so `--status` still points to the
+    /// logs even when no instance is currently running (e.g. after a crash or idle exit).
+    #[serde(default)]
+    pub log_dir: String,
     pub instances: Vec<admin::StatusInfo>,
 }
 
 /// Enumerate every instance dir, query the ones that are alive, and print them
 /// all as one report. Stale endpoint files (crashed proxies) refuse the
 /// connection immediately and are skipped, so the list reflects reality.
-fn print_status_all() -> Result<()> {
+fn print_status_all(args: &ProxyArgs) -> Result<()> {
     let mut instances = Vec::new();
     for inst in singleton::list_instances()? {
         let endpoint = match singleton::read_endpoint(&inst.endpoint_path) {
@@ -541,6 +562,7 @@ fn print_status_all() -> Result<()> {
     }
     let report = StatusReport {
         count: instances.len(),
+        log_dir: resolve_log_dir(args).to_string_lossy().into_owned(),
         instances,
     };
     println!("{}", serde_json::to_string_pretty(&report)?);
@@ -972,7 +994,9 @@ pub fn run(mut args: ProxyArgs) -> Result<()> {
     }
 
     // ── We are the daemon from here ─────────────────────────────────────────
-    let _log_handle = init_logging(&args);
+    let log_init = init_logging(&args);
+    let log_file = log_init.as_ref().map(|(_, path)| path.to_string_lossy().into_owned());
+    let _log_handle = log_init.map(|(handle, _)| handle);
     install_panic_hook();
     crate::common::debug::set_debug(args.debug);
 
@@ -1129,6 +1153,7 @@ pub fn run(mut args: ProxyArgs) -> Result<()> {
         started_at_unix: endpoint.started_at_unix,
         // The same stamp published in endpoint.json — taken at startup, never re-read.
         exe: my_exe.clone(),
+        log_file,
     });
 
     // Stdin heartbeat watchdog — only when explicitly requested via --heartbeat.
@@ -1397,5 +1422,40 @@ mod tests {
             .join()
             .expect("non-panicking thread should complete");
         assert_eq!(ok, 7usize);
+    }
+
+    #[test]
+    fn reported_log_file_matches_flexi_logger_active_file() {
+        use flexi_logger::writers::{FileLogWriter, LogWriter};
+        use flexi_logger::{DeferredNow, LogfileSelector};
+
+        let temp = tempfile::tempdir().expect("failed to create temp dir");
+        let (file_spec, expected_path) = build_log_file_spec(temp.path().to_path_buf(), "1234-5678".to_string());
+        let writer = FileLogWriter::builder(file_spec)
+            .rotate(Criterion::Age(Age::Day), Naming::Timestamps, Cleanup::KeepLogFiles(14))
+            .try_build()
+            .expect("build file log writer");
+        let mut now = DeferredNow::new();
+        let record = log::Record::builder()
+            .args(format_args!("hello status"))
+            .level(log::Level::Info)
+            .target("test")
+            .build();
+        writer.write(&mut now, &record).expect("write log record");
+        writer.flush().expect("flush log writer");
+
+        let existing = writer
+            .existing_log_files(&LogfileSelector::none().with_r_current())
+            .expect("existing_log_files");
+        assert_eq!(
+            existing,
+            vec![expected_path.clone()],
+            "reported log_file must match the active file flexi_logger actually opened"
+        );
+        assert!(
+            expected_path.is_file(),
+            "log file should exist at {}",
+            expected_path.display()
+        );
     }
 }

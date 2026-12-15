@@ -30,4 +30,10 @@ export type StatusInfo = {
      * reply from an older proxy (which happens mid-handover) still parses.
      */
     exe: ExeStatus;
+    /**
+     * Path to the active log file for this proxy instance, or `None` if file logging failed
+     * to initialize. `default` so a status reply from an older proxy (during an upgrade
+     * handover) still parses.
+     */
+    log_file: string | null;
 };

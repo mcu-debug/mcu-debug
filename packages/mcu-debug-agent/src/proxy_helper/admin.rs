@@ -131,6 +131,11 @@ pub struct StatusInfo {
     /// reply from an older proxy (which happens mid-handover) still parses.
     #[serde(default)]
     pub exe: singleton::ExeStatus,
+    /// Path to the active log file for this proxy instance, or `None` if file logging failed
+    /// to initialize. `default` so a status reply from an older proxy (during an upgrade
+    /// handover) still parses.
+    #[serde(default)]
+    pub log_file: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -232,6 +237,8 @@ pub struct AdminContext {
     /// The commit this proxy was compiled from. Fixed at compile time, so unlike `exe` it cannot
     /// go stale — which is what makes it the more reliable half of the same comparison.
     pub build: String,
+    /// Path to the active log file for this proxy instance, if file logging initialized.
+    pub log_file: Option<String>,
 }
 
 /// Handle one admin connection: read the request line, act, reply, close.
@@ -274,6 +281,7 @@ fn dispatch(req: &AdminRequest, ctx: &Arc<AdminContext>, peer_is_loopback: bool)
                 // Stat-ed here, not by the caller: we are the only process that knows what
                 // we started with, and the one certain to share a filesystem with the file.
                 exe: singleton::ExeStatus::describe(&ctx.exe),
+                log_file: ctx.log_file.clone(),
             }),
             closed: Vec::new(),
             hosts: Vec::new(),

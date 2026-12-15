@@ -704,6 +704,11 @@ mod tests {
             line.contains("\"ok\":true"),
             "a draining proxy must still answer status, got {line:?}"
         );
+        let resp: admin::AdminResponse = serde_json::from_str(line.trim()).expect("valid admin reply");
+        assert_eq!(
+            resp.status.and_then(|s| s.log_file).as_deref(),
+            Some("/nonexistent/proxy-helper_test_rCURRENT.log")
+        );
 
         // Session: first byte 0x00, refused promptly. The deadline is well inside
         // `discriminate`'s 5s peek timeout, so a close here is the drain refusal and not an
@@ -774,6 +779,7 @@ mod tests {
             started_at_unix: 0,
             build: String::new(),
             exe: Default::default(),
+            log_file: Some("/nonexistent/proxy-helper_test_rCURRENT.log".to_string()),
         });
         AcceptCtx {
             conn_args,

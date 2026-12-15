@@ -15,5 +15,10 @@ export type StatusReport = {
      * Number of instances that answered a status query (i.e. are actually running).
      */
     count: number;
+    /**
+     * Directory where proxy logs are written by default, so `--status` still points to the
+     * logs even when no instance is currently running (e.g. after a crash or idle exit).
+     */
+    log_dir: string;
     instances: Array<StatusInfo>;
 };
