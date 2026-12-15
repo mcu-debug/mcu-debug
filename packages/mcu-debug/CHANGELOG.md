@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+- Fix a race condition when post start/reset commands cause the debugger state to change (running or stopped) while we are tryinto to contnue execution for runToEntryPoint. This would manifest as the debugger not stopping at the entry point.
+- Improvements to status reporting for the proxy agent - now shows path to the current log file
+
 ## [v0.2.0] - 2026-12-15
 
 - [Issue #10](https://github.com/mcu-debug/mcu-debug/issues/10) Change in packaging. mcu-debug extension is now an extension pack which will auto install the proxy. This will work fine on local setups but there is no way to test how this works on remote setups (WSL/Container/SSH) until the extension is published in the marketplace.

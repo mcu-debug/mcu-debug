@@ -66,6 +66,7 @@ export class BreakpointManager {
     instrBreakpoints: InstrBreakpoints;
     fileBreakpoints: Map<string, SourceBreakpoints>;
     dataBreakpoints: DataBreakpoint;
+    private pendingOp: Promise<void> = Promise.resolve();
 
     constructor(
         private gdbInstance: GdbInstance,
@@ -80,32 +81,66 @@ export class BreakpointManager {
     /**
      * Executes an operation, stopping the target first if it's running.
      * Automatically resumes execution after the operation completes.
+     *
+     * Calls are serialized so concurrent DAP breakpoint requests cannot send overlapping
+     * `-exec-interrupt` / `-exec-continue` pairs or race on `stopped` events. Checking
+     * `hasWork()` inside the queue avoids interrupting the target for no-op requests
+     * while still seeing breakpoints added by an earlier queued request.
      */
-    private async executeWhileStopped<T>(operation: () => Promise<T>): Promise<T> {
-        const wasRunning = this.gdbInstance.IsRunning();
-        try {
-            if (wasRunning) {
-                const stoppedPromise = new Promise<T>((resolve, reject) => {
-                    this.gdbInstance.once("stopped", async () => {
+    private executeWhileStopped(hasWork: () => boolean, operation: () => Promise<void>): Promise<void> {
+        const run = async (): Promise<void> => {
+            if (!hasWork()) {
+                return;
+            }
+            const wasRunning = this.gdbInstance.IsRunning();
+            if (!wasRunning) {
+                await operation();
+                return;
+            }
+            this.gdbSession.pushSuppressStoppedEvents();
+            let onStopped: (() => void) | undefined;
+            try {
+                const stoppedPromise = new Promise<void>((resolve, reject) => {
+                    onStopped = async () => {
+                        onStopped = undefined;
                         try {
-                            const result = await operation();
-                            resolve(result);
+                            await operation();
+                            resolve();
                         } catch (err) {
                             reject(err);
                         }
-                    });
+                    };
+                    this.gdbInstance.once("stopped", onStopped);
                 });
 
-                await this.gdbInstance.sendCommand("-exec-interrupt");
-                return await stoppedPromise;
-            } else {
-                return await operation();
+                try {
+                    await this.gdbInstance.sendCommand("-exec-interrupt");
+                } catch (err) {
+                    if (onStopped) {
+                        this.gdbInstance.off("stopped", onStopped);
+                        onStopped = undefined;
+                    }
+                    void stoppedPromise.catch(() => {});
+                    throw err;
+                }
+                await stoppedPromise;
+            } finally {
+                try {
+                    if (!this.gdbInstance.IsRunning()) {
+                        await this.gdbInstance.sendCommand("-exec-continue");
+                    }
+                } finally {
+                    this.gdbSession.popSuppressStoppedEvents();
+                }
             }
-        } finally {
-            if (wasRunning) {
-                await this.gdbInstance.sendCommand("-exec-continue");
-            }
-        }
+        };
+
+        const resultPromise = this.pendingOp.then(run, run);
+        this.pendingOp = resultPromise.then(
+            () => undefined,
+            () => undefined,
+        );
+        return resultPromise;
     }
 
     /**
@@ -138,140 +173,148 @@ export class BreakpointManager {
     }
 
     public async setBreakPointsRequest(response: DebugProtocol.SetBreakpointsResponse, args: DebugProtocol.SetBreakpointsArguments, request?: DebugProtocol.Request): Promise<void> {
-        await this.executeWhileStopped(async () => {
-            const sourceFile = canonicalizePath(args.source.path!);
-            let fileBps = this.fileBreakpoints.get(sourceFile);
-            if (fileBps) {
-                const toDelete: number[] = [];
-                for (const [id, bp] of fileBps.breakpoints) {
-                    toDelete.push(id);
-                }
-                await this.deleteBreakpoints(toDelete);
-                fileBps.breakpoints.clear();
-            } else {
-                fileBps = new SourceBreakpoints(sourceFile);
-            }
-            const promises: Promise<any>[] = [];
-            for (const bp of args.breakpoints || []) {
-                // Prepopulate with unverified breakpoints
-                let isHwBp = false;
-                let args = `--source "${sourceFile}" --line ${bp.line}`;
-                if (bp.condition) {
-                    args += ` -c "${escapeGdbString(bp.condition)}"`;
-                }
-                if (bp.hitCondition) {
-                    args += ` ${this.parseHitContion(bp.hitCondition)}`;
-                }
-                if (this.gdbSession.args.hardwareBreakpoints?.require) {
-                    isHwBp = true;
-                    args += " -h";
-                }
-                const cmd = bp.logMessage ? "dprintf-insert" : "break-insert";
-                if (bp.logMessage) {
-                    if (isHwBp) {
-                        this.gdbSession.handleMsg(
-                            Stderr,
-                            `Warning: GDB does not support hardware dprintf breakpoints. Ignoring hardware breakpoint request for breakpoint at ${sourceFile}:${bp.line}\n`,
-                        );
-                    } else {
-                        args += " " + bp.logMessage;
+        const sourceFile = canonicalizePath(args.source.path!);
+        response.body = { breakpoints: [] };
+        await this.executeWhileStopped(
+            () => (this.fileBreakpoints.get(sourceFile)?.breakpoints.size ?? 0) > 0 || (args.breakpoints?.length ?? 0) > 0,
+            async () => {
+                let fileBps = this.fileBreakpoints.get(sourceFile);
+                if (fileBps) {
+                    const toDelete: number[] = [];
+                    for (const [id, bp] of fileBps.breakpoints) {
+                        toDelete.push(id);
                     }
+                    await this.deleteBreakpoints(toDelete);
+                    fileBps.breakpoints.clear();
+                } else {
+                    fileBps = new SourceBreakpoints(sourceFile);
                 }
-                const p = this.gdbInstance.sendCommand(`-${cmd} ${args}`);
-                promises.push(p);
-            }
-            const bps: DebugProtocol.Breakpoint[] = [];
-            let counter = 0;
-            for (const p of promises) {
-                try {
-                    const miOutput = await p;
-                    const bp = args.breakpoints![counter];
-                    const bpInfo = miOutput.resultRecord.result["bkpt"];
-                    const actualLine = parseInt(bpInfo["line"]);
-                    const bpId = parseInt(bpInfo["number"]);
-                    const dbgBp: DebugProtocol.Breakpoint = {
-                        id: bpId,
-                        verified: true,
-                        source: args.source,
-                        line: actualLine,
-                        instructionReference: bpInfo["address"],
-                    };
-                    bps.push(dbgBp);
-                    bp.line = actualLine;
-                    fileBps!.breakpoints.set(bpId, bp);
-                } catch (err: Error | any) {
-                    const line = args.breakpoints ? args.breakpoints[counter].line : 0;
-                    this.gdbSession.handleMsg(Stderr, `Error setting breakpoint ${sourceFile}:${line} ${err}`);
-                    bps.push({
-                        verified: false,
-                        message: err.toString(),
-                    } as DebugProtocol.Breakpoint);
+                const promises: Promise<any>[] = [];
+                for (const bp of args.breakpoints || []) {
+                    // Prepopulate with unverified breakpoints
+                    let isHwBp = false;
+                    let args = `--source "${sourceFile}" --line ${bp.line}`;
+                    if (bp.condition) {
+                        args += ` -c "${escapeGdbString(bp.condition)}"`;
+                    }
+                    if (bp.hitCondition) {
+                        args += ` ${this.parseHitContion(bp.hitCondition)}`;
+                    }
+                    if (this.gdbSession.args.hardwareBreakpoints?.require) {
+                        isHwBp = true;
+                        args += " -h";
+                    }
+                    const cmd = bp.logMessage ? "dprintf-insert" : "break-insert";
+                    if (bp.logMessage) {
+                        if (isHwBp) {
+                            this.gdbSession.handleMsg(
+                                Stderr,
+                                `Warning: GDB does not support hardware dprintf breakpoints. Ignoring hardware breakpoint request for breakpoint at ${sourceFile}:${bp.line}\n`,
+                            );
+                        } else {
+                            args += " " + bp.logMessage;
+                        }
+                    }
+                    const p = this.gdbInstance.sendCommand(`-${cmd} ${args}`);
+                    promises.push(p);
                 }
-                counter++;
-            }
-            this.fileBreakpoints.set(sourceFile, fileBps);
-            response.body = {
-                breakpoints: bps,
-            };
-        });
+                const bps: DebugProtocol.Breakpoint[] = [];
+                let counter = 0;
+                for (const p of promises) {
+                    try {
+                        const miOutput = await p;
+                        const bp = args.breakpoints![counter];
+                        const bpInfo = miOutput.resultRecord.result["bkpt"];
+                        const actualLine = parseInt(bpInfo["line"]);
+                        const bpId = parseInt(bpInfo["number"]);
+                        const dbgBp: DebugProtocol.Breakpoint = {
+                            id: bpId,
+                            verified: true,
+                            source: args.source,
+                            line: actualLine,
+                            instructionReference: bpInfo["address"],
+                        };
+                        bps.push(dbgBp);
+                        bp.line = actualLine;
+                        fileBps!.breakpoints.set(bpId, bp);
+                    } catch (err: Error | any) {
+                        const line = args.breakpoints ? args.breakpoints[counter].line : 0;
+                        this.gdbSession.handleMsg(Stderr, `Error setting breakpoint ${sourceFile}:${line} ${err}`);
+                        bps.push({
+                            verified: false,
+                            message: err.toString(),
+                        } as DebugProtocol.Breakpoint);
+                    }
+                    counter++;
+                }
+                this.fileBreakpoints.set(sourceFile, fileBps);
+                response.body = {
+                    breakpoints: bps,
+                };
+            },
+        );
     }
 
     public async setInstructionBreakPointsRequest(response: DebugProtocol.SetInstructionBreakpointsResponse, args: DebugProtocol.SetInstructionBreakpointsArguments): Promise<void> {
-        await this.executeWhileStopped(async () => {
-            const toDelete: number[] = [];
-            for (const [id, bp] of this.instrBreakpoints.breakpoints) {
-                toDelete.push(id);
-            }
-            await this.deleteBreakpoints(toDelete);
-            this.instrBreakpoints.breakpoints.clear();
+        response.body = { breakpoints: [] };
+        await this.executeWhileStopped(
+            () => this.instrBreakpoints.breakpoints.size > 0 || (args.breakpoints?.length ?? 0) > 0,
+            async () => {
+                const toDelete: number[] = [];
+                for (const [id, bp] of this.instrBreakpoints.breakpoints) {
+                    toDelete.push(id);
+                }
+                await this.deleteBreakpoints(toDelete);
+                this.instrBreakpoints.breakpoints.clear();
 
-            const promises: Promise<any>[] = [];
-            for (const bp of args.breakpoints || []) {
-                const addr = parseAddressCleaned(bp.instructionReference) + BigInt(bp.offset ?? 0);
-                // Prepopulate with unverified breakpoints
-                let bkptArgs = "";
-                if (bp.condition) {
-                    bkptArgs += `-c "${escapeGdbString(bp.condition)}" `;
-                }
-                if (bp.hitCondition) {
-                    bkptArgs += `${this.parseHitContion(bp.hitCondition)} `;
-                }
-                if (this.gdbSession.args.hardwareBreakpoints?.require) {
-                    bkptArgs += "-h ";
-                }
-                bkptArgs += `*0x${addr.toString(16)}`;
-                const p = this.gdbInstance.sendCommand(`-break-insert ${bkptArgs}`);
-                promises.push(p);
-            }
-            const bps: DebugProtocol.Breakpoint[] = [];
-            let counter = 0;
-            for (const p of promises) {
-                try {
-                    const miOutput = await p;
-                    const bp = args.breakpoints ? args.breakpoints[counter] : null;
-                    const bpInfo = miOutput.resultRecord.result["bkpt"];
-                    const bpId = parseInt(bpInfo["number"]);
-                    const dbgBp: DebugProtocol.Breakpoint = {
-                        id: bpId,
-                        verified: true,
-                        instructionReference: bpInfo["addr"] ?? bp?.instructionReference ?? undefined,
-                    };
-                    bps.push(dbgBp);
-                    if (bp) {
-                        this.instrBreakpoints.breakpoints.set(bpId, bp);
+                const promises: Promise<any>[] = [];
+                for (const bp of args.breakpoints || []) {
+                    const addr = parseAddressCleaned(bp.instructionReference) + BigInt(bp.offset ?? 0);
+                    // Prepopulate with unverified breakpoints
+                    let bkptArgs = "";
+                    if (bp.condition) {
+                        bkptArgs += `-c "${escapeGdbString(bp.condition)}" `;
                     }
-                } catch (err: Error | any) {
-                    const addr = args.breakpoints ? args.breakpoints[counter].instructionReference : "<unknown>";
-                    this.gdbSession.handleMsg(Stderr, `Error setting instruction breakpoint ${addr}: ${err}`);
-                    bps.push({
-                        verified: false,
-                        message: err.toString(),
-                    } as DebugProtocol.Breakpoint);
+                    if (bp.hitCondition) {
+                        bkptArgs += `${this.parseHitContion(bp.hitCondition)} `;
+                    }
+                    if (this.gdbSession.args.hardwareBreakpoints?.require) {
+                        bkptArgs += "-h ";
+                    }
+                    bkptArgs += `*0x${addr.toString(16)}`;
+                    const p = this.gdbInstance.sendCommand(`-break-insert ${bkptArgs}`);
+                    promises.push(p);
                 }
-                counter++;
-            }
-            response.body = { breakpoints: bps };
-        });
+                const bps: DebugProtocol.Breakpoint[] = [];
+                let counter = 0;
+                for (const p of promises) {
+                    try {
+                        const miOutput = await p;
+                        const bp = args.breakpoints ? args.breakpoints[counter] : null;
+                        const bpInfo = miOutput.resultRecord.result["bkpt"];
+                        const bpId = parseInt(bpInfo["number"]);
+                        const dbgBp: DebugProtocol.Breakpoint = {
+                            id: bpId,
+                            verified: true,
+                            instructionReference: bpInfo["addr"] ?? bp?.instructionReference ?? undefined,
+                        };
+                        bps.push(dbgBp);
+                        if (bp) {
+                            this.instrBreakpoints.breakpoints.set(bpId, bp);
+                        }
+                    } catch (err: Error | any) {
+                        const addr = args.breakpoints ? args.breakpoints[counter].instructionReference : "<unknown>";
+                        this.gdbSession.handleMsg(Stderr, `Error setting instruction breakpoint ${addr}: ${err}`);
+                        bps.push({
+                            verified: false,
+                            message: err.toString(),
+                        } as DebugProtocol.Breakpoint);
+                    }
+                    counter++;
+                }
+                response.body = { breakpoints: bps };
+            },
+        );
     }
 
     public async setFunctionBreakPointsRequest(
@@ -279,129 +322,137 @@ export class BreakpointManager {
         args: DebugProtocol.SetFunctionBreakpointsArguments,
         request?: DebugProtocol.Request,
     ): Promise<void> {
-        await this.executeWhileStopped(async () => {
-            const toDelete: number[] = [];
-            for (const [id, bp] of this.functionBreakpoints.breakpoints) {
-                toDelete.push(id);
-            }
-            await this.deleteBreakpoints(toDelete);
-            this.functionBreakpoints.breakpoints.clear();
+        response.body = { breakpoints: [] };
+        await this.executeWhileStopped(
+            () => this.functionBreakpoints.breakpoints.size > 0 || (args.breakpoints?.length ?? 0) > 0,
+            async () => {
+                const toDelete: number[] = [];
+                for (const [id, bp] of this.functionBreakpoints.breakpoints) {
+                    toDelete.push(id);
+                }
+                await this.deleteBreakpoints(toDelete);
+                this.functionBreakpoints.breakpoints.clear();
 
-            const promises: Promise<any>[] = [];
-            for (const bp of args.breakpoints || []) {
-                // Prepopulate with unverified breakpoints
-                let bkptArgs = `--function "${bp.name}"`;
-                if (bp.condition) {
-                    bkptArgs += ` -c "${escapeGdbString(bp.condition)}"`;
-                }
-                if (bp.hitCondition) {
-                    bkptArgs += ` ${this.parseHitContion(bp.hitCondition)}`;
-                }
-                if (this.gdbSession.args.hardwareBreakpoints?.require) {
-                    bkptArgs += " -h";
-                }
-                const p = this.gdbInstance.sendCommand(`-break-insert ${bkptArgs}`);
-                promises.push(p);
-            }
-            const bps: DebugProtocol.Breakpoint[] = [];
-            let counter = 0;
-            for (const p of promises) {
-                try {
-                    const miOutput = await p;
-                    const bp = args.breakpoints ? args.breakpoints[counter] : null;
-                    const bpInfo = miOutput.resultRecord.result["bkpt"];
-                    const actualLine = parseInt(bpInfo["line"]);
-                    const bpId = parseInt(bpInfo["number"]);
-                    const dbgBp: DebugProtocol.Breakpoint = {
-                        id: bpId,
-                        verified: true,
-                        source: {
-                            name: bpInfo["file"] || bpInfo["fullname"],
-                            path: bpInfo["fullname"] || bpInfo["file"],
-                        } as DebugProtocol.Source,
-                        line: actualLine,
-                        instructionReference: bpInfo["addr"],
-                    };
-                    bps.push(dbgBp);
-                    if (bp) {
-                        this.functionBreakpoints.breakpoints.set(bpId, bp);
+                const promises: Promise<any>[] = [];
+                for (const bp of args.breakpoints || []) {
+                    // Prepopulate with unverified breakpoints
+                    let bkptArgs = `--function "${bp.name}"`;
+                    if (bp.condition) {
+                        bkptArgs += ` -c "${escapeGdbString(bp.condition)}"`;
                     }
-                } catch (err: Error | any) {
-                    const name = args.breakpoints ? args.breakpoints[counter].name : "<unknown>";
-                    this.gdbSession.handleMsg(Stderr, `Error setting function breakpoint ${name}: ${err}`);
-                    bps.push({
-                        verified: false,
-                        message: err.toString(),
-                    } as DebugProtocol.Breakpoint);
+                    if (bp.hitCondition) {
+                        bkptArgs += ` ${this.parseHitContion(bp.hitCondition)}`;
+                    }
+                    if (this.gdbSession.args.hardwareBreakpoints?.require) {
+                        bkptArgs += " -h";
+                    }
+                    const p = this.gdbInstance.sendCommand(`-break-insert ${bkptArgs}`);
+                    promises.push(p);
                 }
-                counter++;
-            }
-            response.body = { breakpoints: bps };
-        });
+                const bps: DebugProtocol.Breakpoint[] = [];
+                let counter = 0;
+                for (const p of promises) {
+                    try {
+                        const miOutput = await p;
+                        const bp = args.breakpoints ? args.breakpoints[counter] : null;
+                        const bpInfo = miOutput.resultRecord.result["bkpt"];
+                        const actualLine = parseInt(bpInfo["line"]);
+                        const bpId = parseInt(bpInfo["number"]);
+                        const dbgBp: DebugProtocol.Breakpoint = {
+                            id: bpId,
+                            verified: true,
+                            source: {
+                                name: bpInfo["file"] || bpInfo["fullname"],
+                                path: bpInfo["fullname"] || bpInfo["file"],
+                            } as DebugProtocol.Source,
+                            line: actualLine,
+                            instructionReference: bpInfo["addr"],
+                        };
+                        bps.push(dbgBp);
+                        if (bp) {
+                            this.functionBreakpoints.breakpoints.set(bpId, bp);
+                        }
+                    } catch (err: Error | any) {
+                        const name = args.breakpoints ? args.breakpoints[counter].name : "<unknown>";
+                        this.gdbSession.handleMsg(Stderr, `Error setting function breakpoint ${name}: ${err}`);
+                        bps.push({
+                            verified: false,
+                            message: err.toString(),
+                        } as DebugProtocol.Breakpoint);
+                    }
+                    counter++;
+                }
+                response.body = { breakpoints: bps };
+            },
+        );
     }
 
     async setDataBreakPointsRequest(response: DebugProtocol.SetDataBreakpointsResponse, args: DebugProtocol.SetDataBreakpointsArguments): Promise<void> {
-        await this.executeWhileStopped(async () => {
-            const toDelete: number[] = [];
-            for (const [id, bp] of this.dataBreakpoints.breakpoints) {
-                toDelete.push(id);
-            }
-            await this.deleteBreakpoints(toDelete);
-            this.dataBreakpoints.breakpoints.clear();
+        response.body = { breakpoints: [] };
+        await this.executeWhileStopped(
+            () => this.dataBreakpoints.breakpoints.size > 0 || (args.breakpoints?.length ?? 0) > 0,
+            async () => {
+                const toDelete: number[] = [];
+                for (const [id, bp] of this.dataBreakpoints.breakpoints) {
+                    toDelete.push(id);
+                }
+                await this.deleteBreakpoints(toDelete);
+                this.dataBreakpoints.breakpoints.clear();
 
-            const promises: Promise<any>[] = [];
-            for (const bp of args.breakpoints || []) {
-                const aType = bp.accessType === "read" ? "-r" : bp.accessType === "readWrite" ? "-a" : "";
-                let bkptArgs = ` ${aType}`;
-                /**
+                const promises: Promise<any>[] = [];
+                for (const bp of args.breakpoints || []) {
+                    const aType = bp.accessType === "read" ? "-r" : bp.accessType === "readWrite" ? "-a" : "";
+                    let bkptArgs = ` ${aType}`;
+                    /**
                 * These options have to set separately as GDB MI does not parse them correctly
                 if (bp.condition) {
                     bkptArgs += ` -c "${escapeGdbString(bp.condition)}"`;
                 }
                 */
-                const p = this.gdbInstance.sendCommand(`-break-watch ${bkptArgs} "${bp.dataId}"`);
-                promises.push(p);
-            }
-            const bps: DebugProtocol.Breakpoint[] = [];
-            let counter = 0;
-            for (const p of promises) {
-                try {
-                    const miOutput = await p;
-                    const bp = args.breakpoints ? args.breakpoints[counter] : null;
-                    const result = miOutput.resultRecord.result;
-                    let bpId = -1;
-                    for (const key of Object.keys(result)) {
-                        if (key.endsWith("wpt")) {
-                            const bpInfo = result[key];
-                            bpId = parseInt(bpInfo["number"]);
-                            break;
-                        }
-                    }
-                    if (bpId === -1) {
-                        throw new Error(`Could not find breakpoint information returned from GDB ${miOutput}`);
-                    }
-                    const dbgBp: DebugProtocol.Breakpoint = {
-                        id: bpId,
-                        verified: true,
-                    };
-                    bps.push(dbgBp);
-                    if (bp) {
-                        this.dataBreakpoints.breakpoints.set(bpId, bp);
-                    }
-                } catch (err: Error | any) {
-                    const dataId = args.breakpoints ? args.breakpoints[counter].dataId : "<unknown>";
-                    this.gdbSession.handleMsg(Stderr, `Error setting data breakpoint for ${dataId}: ${err}`);
-                    bps.push({
-                        verified: false,
-                        message: err.toString(),
-                    } as DebugProtocol.Breakpoint);
+                    const p = this.gdbInstance.sendCommand(`-break-watch ${bkptArgs} "${bp.dataId}"`);
+                    promises.push(p);
                 }
-                counter++;
-            }
-            response.body = {
-                breakpoints: bps,
-            };
-        });
+                const bps: DebugProtocol.Breakpoint[] = [];
+                let counter = 0;
+                for (const p of promises) {
+                    try {
+                        const miOutput = await p;
+                        const bp = args.breakpoints ? args.breakpoints[counter] : null;
+                        const result = miOutput.resultRecord.result;
+                        let bpId = -1;
+                        for (const key of Object.keys(result)) {
+                            if (key.endsWith("wpt")) {
+                                const bpInfo = result[key];
+                                bpId = parseInt(bpInfo["number"]);
+                                break;
+                            }
+                        }
+                        if (bpId === -1) {
+                            throw new Error(`Could not find breakpoint information returned from GDB ${miOutput}`);
+                        }
+                        const dbgBp: DebugProtocol.Breakpoint = {
+                            id: bpId,
+                            verified: true,
+                        };
+                        bps.push(dbgBp);
+                        if (bp) {
+                            this.dataBreakpoints.breakpoints.set(bpId, bp);
+                        }
+                    } catch (err: Error | any) {
+                        const dataId = args.breakpoints ? args.breakpoints[counter].dataId : "<unknown>";
+                        this.gdbSession.handleMsg(Stderr, `Error setting data breakpoint for ${dataId}: ${err}`);
+                        bps.push({
+                            verified: false,
+                            message: err.toString(),
+                        } as DebugProtocol.Breakpoint);
+                    }
+                    counter++;
+                }
+                response.body = {
+                    breakpoints: bps,
+                };
+            },
+        );
     }
 
     public async deleteBreakpoints(list: number[]): Promise<void> {
