@@ -6,7 +6,7 @@
 
 ## [v0.2.0] - 2026-12-15
 
-- [Issue #10](https://github.com/mcu-debug/mcu-debug/issues/10) Change in packaging. mcu-debug extension is now an extension pack which will auto install the proxy. This will work fine on local setups but there is no way to test how this works until the extension is published in the marketplace.
+- [Issue #10](https://github.com/mcu-debug/mcu-debug/issues/10) Change in packaging. mcu-debug extension is now an extension pack which will auto install the proxy. This will work fine on local setups but there is no way to test how this works on remote setups (WSL/Container/SSH) until the extension is published in the marketplace.
 - The proxy excutable is now called `mcu-debug-agent`. It is used both for local and remote debug scenarios. It is still a requirement to have both the main and the proxy extension versions be the same.
 
 ## [v0.1.21] - 2026-10-14
