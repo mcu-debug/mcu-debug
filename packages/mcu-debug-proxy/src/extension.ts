@@ -533,6 +533,10 @@ export function activate(context: vscode.ExtensionContext) {
 function getRemoteShhHost() {
     const authority = vscode.workspace.workspaceFolders?.[0]?.uri.authority ?? "";
     const host = authority.replace(/^ssh-remote\+/, "");
+    // Remote-SSH can encode the host as hex JSON (e.g. {"hostName":"MyHost"}) instead of the bare
+    // alias. We don't decode it yet; flag it so a failed tunnel is easy to explain.
+    const looksHexEncoded = /^(?:[0-9a-f]{2})+$/i.test(host) && host.startsWith("7b");
+    (looksHexEncoded ? traceWarn : trace)("sshHost", { authority, host, looksHexEncoded });
     return host || null;
 }
 
