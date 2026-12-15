@@ -9,6 +9,10 @@ extension's
 
 ## [Unreleased]
 
+## [v0.2.0] - 2026-12-15
+
+- The proxy excutable is now called `mcu-debug-agent`. It is used both for local and remote debug scenarios. It is still a requirement to have both the main and the proxy extension versions be the same.
+
 ## [v0.1.20] - 2026-10-14
 
 ### General
