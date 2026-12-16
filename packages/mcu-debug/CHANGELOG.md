@@ -4,8 +4,12 @@
 
 ## [Unreleased]
 
-- Fix a race condition when post start/reset commands cause the debugger state to change (running or stopped) while we are tryinto to contnue execution for runToEntryPoint. This would manifest as the debugger not stopping at the entry point.
-- Improvements to status reporting for the proxy agent - now shows path to the current log file
+## [v0.2.1] - 2026-12-16
+
+- **Fixed**: Race condition between setting breakpoints and running post-start/reset session commands (e.g., `stepi`) that change target state while continuing for `runToEntryPoint`, which could prevent the debugger from stopping at the entry point or trigger repeated interrupt/continue loops.
+- **Improved**: Probe Agent status reporting (`mcu-debug-agent proxy --status` and `MCU-Debug Developer: Show Probe Agent Status`) now includes the path to the current daemon log file and log directory to make troubleshooting easier.
+- **Improved**: Remote version-mismatch prompt now triggers an in-place extension update (`Update MCU-Debug`) followed by a window reload prompt, instead of only opening the extension page.
+- **Improved**: Telemetry notice dialog now lets you explicitly choose `Allow`, `What's collected`, or `Disable`, and re-prompts on reload if dismissed without making a choice.
 
 ## [v0.2.0] - 2026-12-15
 
