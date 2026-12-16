@@ -9,6 +9,11 @@ extension's
 
 ## [Unreleased]
 
+## [v0.2.1] - 2026-12-16
+
+- Probe Agent status reporting (`mcu-debug-agent proxy --status` and `MCU-Debug Developer: Show Probe Agent Status`) now includes the path to the active daemon log file and log directory.
+- Version bump to stay in lockstep with `mcu-debug` v0.2.1.
+
 ## [v0.2.0] - 2026-12-15
 
 - The proxy excutable is now called `mcu-debug-agent`. It is used both for local and remote debug scenarios. It is still a requirement to have both the main and the proxy extension versions be the same.
