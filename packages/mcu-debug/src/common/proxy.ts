@@ -27,7 +27,6 @@ import {
     ProxyLaunchResults,
     ProxyNetworkMode,
     resolveProxyNetworkMode,
-    startOrReuseProxyServerOnWslHost,
     startProxyServerWithPolicy,
     fmtBindErrors,
     formatThrown,
@@ -695,21 +694,16 @@ function proxyRequestFingerprint(hc: HostConfig): string {
         remoteName: getHostAdapter().getRemoteName() ?? null,
     });
 }
+/**
+ * Allow enough time for a first-time remote-to-UI agent binary transfer (~2 MB gzipped),
+ * antivirus scan on Windows, and singleton daemon startup/handover.
+ */
+const PROXY_LAUNCH_TIMEOUT_MS = 30_000;
+
 export async function launchProxyServerFromExtension(policy: ProxyLaunchPolicy): Promise<ProxyLaunchResults | null> {
-    if (policy.mode.includes("wsl") || policy.mode === "local") {
-        try {
-            const result = await startOrReuseProxyServerOnWslHost(policy);
-            const bindErrors = fmtBindErrors(result);
-            if (bindErrors && bindErrors.length > 0) {
-                getHostAdapter().showError(`Proxy server reported bind errors: ${bindErrors.join("\t\n")}`);
-                return null;
-            }
-            return result;
-        } catch (error) {
-            // We could remove this in the future
-            getHostAdapter().showError(`Failed to quick-start proxy server on WSL host: ${error}. Trying another way`);
-        }
-    }
+    // Always route through the host adapter: in VS Code this goes through `mcu-debug-proxy`
+    // (provisioning our matching `mcu-debug-agent` binary first); in the standalone CLI under WSL,
+    // `CliAdapter.executeProxyCommand` handles direct Windows-host launch on its own.
     try {
         const command = "mcu-debug-proxy.startProxyServer";
         const value = await getHostAdapter().executeProxyCommand<ProxyLaunchResults | null>(command, policy);
@@ -916,7 +910,7 @@ export async function handleHostConfig(hostConfig: HostConfig | undefined, delCo
             }
 
             // Ensure the proxy is running on the Engineer Machine (and the reverse tunnel is up)
-            const current = await awaitWithTimeout(launchProxyServerFromExtension(policy), 10000);
+            const current = await awaitWithTimeout(launchProxyServerFromExtension(policy), PROXY_LAUNCH_TIMEOUT_MS);
             if (!current) {
                 throw new Error("Proxy server did not launch in a timely manner or had an error. mcu-debug-proxy extension not activated? Please try again.");
             }
@@ -971,7 +965,7 @@ export async function handleHostConfig(hostConfig: HostConfig | undefined, delCo
             if (!hostConfig.pvtProxyHost) {
                 hostConfig.pvtProxyHost = resolvedProxyHost;
             }
-            const current = await awaitWithTimeout(launchProxyServerFromExtension(policy), 10000);
+            const current = await awaitWithTimeout(launchProxyServerFromExtension(policy), PROXY_LAUNCH_TIMEOUT_MS);
             if (!current) {
                 const msg = "Proxy server did not launch in a timely manner or had an error. mcu-debug-proxy extension not activated?. Please try again. Report this problem if it continues to happen";
                 getHostAdapter().showError(msg);
