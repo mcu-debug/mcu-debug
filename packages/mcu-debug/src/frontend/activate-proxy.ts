@@ -94,20 +94,25 @@ async function pingProxy(): Promise<PingResult | undefined> {
     }
 }
 
-/** Open the proxy's page in the Extensions view so the user can install it themselves. */
-async function showProxyExtensionPage(): Promise<void> {
+/** Open an extension's page in the Extensions view so the user can install or update it manually. */
+async function showExtensionPage(extId: string): Promise<void> {
     try {
-        await vscode.commands.executeCommand("extension.open", PROXY_EXT_ID);
-        trace("page.opened", { via: "extension.open" });
+        await vscode.commands.executeCommand("extension.open", extId);
+        trace("page.opened", { id: extId, via: "extension.open" });
     } catch (e) {
-        trace("page.open-failed", { via: "extension.open", error: `${e}` });
+        trace("page.open-failed", { id: extId, via: "extension.open", error: `${e}` });
         try {
-            await vscode.commands.executeCommand("workbench.extensions.search", `@id:${PROXY_EXT_ID}`);
-            trace("page.opened", { via: "workbench.extensions.search" });
+            await vscode.commands.executeCommand("workbench.extensions.search", `@id:${extId}`);
+            trace("page.opened", { id: extId, via: "workbench.extensions.search" });
         } catch (e2) {
-            trace("page.open-failed", { via: "workbench.extensions.search", error: `${e2}` });
+            trace("page.open-failed", { id: extId, via: "workbench.extensions.search", error: `${e2}` });
         }
     }
+}
+
+/** Open the proxy's page in the Extensions view so the user can install it themselves. */
+async function showProxyExtensionPage(): Promise<void> {
+    await showExtensionPage(PROXY_EXT_ID);
 }
 
 /**
@@ -304,6 +309,29 @@ async function offerReload(reason: string, message: string): Promise<void> {
 }
 
 /**
+ * Attempt to update MCU-Debug itself in this extension host (remote or local).
+ *
+ * Opening the extension page alone (`extension.open`) frequently shows no "Update" button
+ * in a remote window until VS Code refreshes Marketplace metadata. Calling
+ * `workbench.extensions.installExtension` directly asks VS Code to fetch and install the
+ * latest version, after which a window reload activates it.
+ */
+async function tryUpdateMainExtension(ourVersion: string): Promise<void> {
+    const options = { installPreReleaseVersion: isPreReleaseVersion(ourVersion), enable: true };
+    trace("update-main.attempt", { id: OUR_EXT_ID, ourVersion, preRelease: options.installPreReleaseVersion });
+    try {
+        await vscode.commands.executeCommand("workbench.extensions.installExtension", OUR_EXT_ID, options);
+        trace("update-main.command-ok", { id: OUR_EXT_ID });
+        await offerReload("main-updated-needs-reload", `MCU-Debug was updated. Reload this window to activate the new version.`);
+        return;
+    } catch (e) {
+        trace("update-main.command-failed", { id: OUR_EXT_ID, error: `${e}` });
+    }
+    await showExtensionPage(OUR_EXT_ID);
+    await offerReload("main-update-manual", `Could not update MCU-Debug automatically. In the Extensions view, click Refresh if no Update button is shown, update MCU-Debug, then reload this window.`);
+}
+
+/**
  * Explain a version mismatch in terms of whichever side is actually behind.
  *
  * The two extensions are published in lockstep, so a mismatch means one of them did not update.
@@ -332,17 +360,15 @@ async function reportVersionMismatch(proxyVersion: string, ourVersion: string): 
         const where = vscode.env.remoteName ? ` in this ${vscode.env.remoteName} window` : "";
         trace("mismatch.we-are-behind", { proxy: proxyVersion, ours: ourVersion, remote: vscode.env.remoteName ?? "local" });
         const choice = await vscode.window.showWarningMessage(
-            `${pair}. The copy of MCU-Debug installed${where} is the one that is out of date — ` +
-                `the proxy runs on your local machine and has already updated. Update MCU-Debug there; reloading alone will not help.`,
+            `${pair}. MCU-Debug${where} is out of date — ` + `${PROXY_NAME} runs on your local machine and has already updated. Update MCU-Debug${where} and reload this window.`,
             "Update MCU-Debug",
+            "Open Extension Page",
         );
         trace("mismatch.choice", { choice: choice ?? "dismissed" });
         if (choice === "Update MCU-Debug") {
-            try {
-                await vscode.commands.executeCommand("extension.open", OUR_EXT_ID);
-            } catch (e) {
-                trace("mismatch.open-failed", { error: `${e}` });
-            }
+            await tryUpdateMainExtension(ourVersion);
+        } else if (choice === "Open Extension Page") {
+            await showExtensionPage(OUR_EXT_ID);
         }
         return;
     }
@@ -369,13 +395,9 @@ export async function ensureProxyForLaunch(ourVersion: string): Promise<boolean>
         proxyReachable = true;
         if (pong.version !== ourVersion) {
             trace("launch.version-mismatch", { proxy: pong.version, ours: ourVersion });
-            // Nothing is broken yet, so do not block: just explain, and offer the reload that
-            // fixes the usual cause (one of the pair was updated while the window stayed open).
-            void offerReload(
-                "version-mismatch",
-                `The ${PROXY_NAME} extension is version ${pong.version} but MCU-Debug is ${ourVersion}. ` +
-                    `They are published as a matched pair. If debugging misbehaves, reloading the window picks up the updated extension.`,
-            );
+            // Nothing is broken yet, so do not block: explain which side is behind and offer the
+            // matching action (update MCU-Debug when it is the stale side, or reload otherwise).
+            void reportVersionMismatch(pong.version, ourVersion);
         }
         trace("launch.ok", { proxyVersion: pong.version });
         return true;
