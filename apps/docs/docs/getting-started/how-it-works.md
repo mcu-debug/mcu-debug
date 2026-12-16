@@ -104,3 +104,7 @@ Each `launch.json` property configures a specific part of the chain:
 - **mcu-debug does not replace GDB.** GDB is still the real debugger. mcu-debug just drives it.
 - **mcu-debug is not a gdb-server.** It manages the gdb-server process but does not implement RSP.
 - **mcu-debug does not flash firmware directly.** Flashing is typically done by GDB via the gdb-server's monitor commands (e.g. `monitor flash`), or by a separate `preLaunchTask`.
+
+## Next: Under the Hood
+
+For the exact startup, reset, and shutdown sequence — including where every `pre*`, `override*`, and `post*` command hook in `launch.json` runs — see [Under the Hood: Session Lifecycle](./under-the-hood.md).

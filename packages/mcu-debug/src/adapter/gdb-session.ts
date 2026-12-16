@@ -1834,6 +1834,13 @@ export class GDBDebugSession extends SeqDebugSession {
         return commands;
     }
 
+    /**
+     * Continue the target once it is safe to do so.
+     *
+     * The `configurationDone === false` guard is defensive: `launchOrAttachRequest` already awaits
+     * `configurationDone` before calling `postStartServer()` / `runSessionModeCommands()`, and
+     * `doResetDevice()` only runs after initialization has completed.
+     */
     protected async sendContinueWhenPossible(): Promise<void> {
         return new Promise<void>(async (resolve, reject) => {
             const tryContinue = async () => {
@@ -1860,6 +1867,22 @@ export class GDBDebugSession extends SeqDebugSession {
         });
     }
 
+    /**
+     * Finalize session startup or reset once the target is halted and ready to run.
+     *
+     * Preconditions:
+     * - `configurationDone` has already been received (`launchOrAttachRequest` waits for it after
+     *   sending `InitializedEvent` and before calling `postStartServer()`; `doResetDevice()` runs
+     *   only on an already-initialized session).
+     * - Because `SeqDebugSession` serializes client requests until each responds, all initial
+     *   `set*Breakpoints` requests have already completed while the target was stopped — avoiding
+     *   extra interrupt/continue round-trips.
+     *
+     * Runs SWO/RTT setup, sets the temporary `runToEntryPoint` breakpoint (when configured),
+     * executes `postStartSessionCommands` / `postResetSessionCommands` (waiting for target state
+     * to settle if any were provided), and then either continues or flushes registers and reports
+     * the stopped state to the client.
+     */
     protected async runSessionModeCommands(): Promise<void> {
         let commands: string[] = [];
         let needsContinue = false;
