@@ -276,6 +276,9 @@ mod tests {
                 for line in &listing.lines[1000..1000 + MAX_LINES.min(listing.lines.len())] {
                     println!("{}", line.format_bytes());
                 }
+                if let Some(parent) = std::path::Path::new(out_path).parent() {
+                    fs::create_dir_all(parent).expect("Failed to create output directory");
+                }
                 let mut fd = fs::File::create(out_path).expect("Failed to create output file");
                 for line in &listing.lines {
                     if line.function_id.get() >= 0 && line.offset_in_function == 0 {
