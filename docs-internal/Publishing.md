@@ -45,9 +45,10 @@ they cannot appear in `--dryrun` output or in another user's `ps`.
 Marketplace does not support semver pre-release tags, only `major.minor.patch`, and a
 pre-release and a stable release cannot share a version number.
 
-Both `package-extensions.sh` and `prepare-release.js` derive this from
-`packages/mcu-debug/package.json` independently, so `npm run package` on its own still produces
-correctly-marked VSIX files.
+Both `package-extensions.sh` and `prepare-release.js` derive this from each extension's own
+`package.json` independently (`packages/mcu-debug/package.json` and
+`packages/mcu-debug-proxy/package.json`), so `npm run package` on its own produces correctly-marked
+VSIX files even when the two extensions are on different versions.
 
 The `--pre-release` flag is baked in at **package** time, not publish time. Packaging without it
 and then publishing produces a *stable* release no matter what the version number says.
@@ -65,46 +66,42 @@ be treated that way, tick the pre-release box by hand on the GitHub release page
 Revisit this once there is a stable release to anchor Latest, or once we know how people
 actually consume these.
 
-## Changelog sections, and releases with nothing to say
+## Independent proxy versioning & changelog sections
 
-Both `packages/mcu-debug/CHANGELOG.md` and `packages/mcu-debug-proxy/CHANGELOG.md` must contain a
-section covering the version being released. The main extension's section also becomes the body
-of the GitHub release, so the release notes and the Marketplace changelog tab cannot drift apart.
+`mcu-debug-proxy` is a pure-TypeScript UI shim versioned independently from `mcu-debug` (see
+[Proxy-Versioning-Plan.md](./Proxy-Versioning-Plan.md)). `prepare-release.js` checks each extension
+against its own release tag:
 
-A missing section is a **warning in a dry run and an error in a real run** — deliberately, so the
-rehearsal still completes while the real thing stops and makes you write the entry.
+- `mcu-debug` -> `v<mainVersion>`
+- `mcu-debug-proxy` -> `proxy-v<proxyVersion>` (plus legacy `v<proxyVersion>` detection for pre-decoupling releases)
 
-The proxy is usually published only to stay in step with the main extension, and a run of
-identical "no changes" sections reads worse than one heading that says so. A heading may
-therefore cover a span:
+Only extensions whose version has **not yet been released** require a changelog entry, get published
+to the Marketplace / Open VSX, get tagged, and get attached to the GitHub release:
 
-```markdown
-## [v0.1.18 - v0.1.25] - 2026-09-??
+- When only `mcu-debug` bumped (the normal case): only `packages/mcu-debug/CHANGELOG.md` needs an
+  entry for `v<mainVersion>`, and `mcu-debug-proxy` is skipped completely.
+- When both bumped (e.g. a proxy command contract update): both changelogs are checked,
+  `mcu-debug-proxy` publishes **first**, then `mcu-debug`.
+- When only `mcu-debug-proxy` bumped: only `packages/mcu-debug-proxy/CHANGELOG.md` is checked and
+  becomes the GitHub release body under `proxy-v<proxyVersion>`.
 
-No changes. The version is kept in step with the main extension so that the two always install
-as a matched pair.
-```
+A missing changelog section for an extension being released is a **warning in a dry run and an
+error in a real run** — deliberately, so the rehearsal still completes while the real thing stops
+and makes you write the entry.
 
-The version being released has to fall inside the range, inclusive. Both `[v0.1.18]` and
-`[v0.1.18 - v0.1.25]` satisfy the check for 0.1.18; only the second one also satisfies 0.1.19
-through 0.1.25.
+Range headings (e.g. `## [v0.1.18 - v0.1.25]`) are still supported by the changelog extractor for
+historical entries.
 
-Extend the upper bound at release time rather than writing it far ahead: a range that already
-promises "no changes" up to a version that has not shipped is a claim nobody has checked, and
-if that release does carry a change the range has to be split anyway.
+## Order: proxy first (when both ship), then main
 
-## Order: proxy first, then main
+When both extensions are being released together, `prepare-release.js` publishes `mcu-debug-proxy`
+before `mcu-debug`. Two reasons:
 
-`prepare-release.js` publishes `mcu-debug-proxy` before `mcu-debug`. Two reasons:
-
-1. **Version pinning at install time.** The proxy is *no longer* in `extensionDependencies` — that
-   was removed in v0.1.15, because VS Code resolves dependencies on the workspace side and the
-   proxy is a UI-side extension, so the requirement could never be satisfied in a remote window and
-   MCU-Debug refused to activate there at all. The ordering still matters, for a runtime reason:
-   MCU-Debug detects the proxy by ping, warns when the two versions differ, and offers an install
-   pinned to its own version (`mcu-debug.mcu-debug-proxy@<version>`). Publish the main extension
-   first and everyone who updates is told their pair is mismatched, against a proxy version that is
-   not in the Marketplace yet.
+1. **Minimum version availability at install time.** The proxy is *no longer* in
+   `extensionDependencies` (removed in v0.1.15 because workspace-side dependencies cannot be
+   satisfied by a UI-side extension in remote windows). Ordering still matters whenever `mcu-debug`
+   bumps `MIN_PROXY_VERSION`: publishing the proxy first ensures the required proxy version is
+   already live in the Marketplace before `mcu-debug` asks users to update to it.
 
    `extensionDependencies` itself still exists and still lists the four workspace-side companions
    (`debug-tracker-vscode`, `memory-view`, `rtos-views`, `peripheral-viewer`), so the
@@ -113,8 +110,9 @@ if that release does carry a change the range has to be split anyway.
    is most likely to flag something. Publishing the proxy first makes it the canary — if
    verification objects, it objects to the proxy while the main listing is untouched.
 
-Marketplace publish also happens **before** git tagging, so a failed publish does not leave a
-tag and GitHub release pointing at a version that never shipped.
+Both `vsce publish` and `ovsx publish` pass `--skip-duplicate`, so re-running after a partial
+failure is safe and idempotent. Marketplace publish also happens **before** git tagging, so a failed
+publish does not leave a tag and GitHub release pointing at a version that never shipped.
 
 We publish the exact VSIX files that `npm run package` produced and that get attached to the
 GitHub release, via `vsce publish --packagePath`. Letting `vsce` rebuild during publish would
@@ -176,8 +174,7 @@ inversion section in [AGENTS.md](../AGENTS.md).
 - `npm run build` succeeds. Build runs **before** the clean-tree check on purpose: `build` runs
   `version:sync`, so building first catches uncommitted version churn.
 - Working tree clean, local branch in sync with origin.
-- `mcu-debug` and `mcu-debug-proxy` versions match.
-- Both changelogs have a section covering `v<version>` — a single heading or a range that
-  contains it.
-- Tag `v<version>` does not already exist locally or on origin.
-- Both expected VSIX files exist in `dist/` after packaging.
+- `packages/mcu-debug/package.json` and `packages/mcu-debug-agent/Cargo.toml` versions match (via `sync-versions.js`).
+- At least one of `mcu-debug` (`v<mainVersion>`) or `mcu-debug-proxy` (`proxy-v<proxyVersion>`) has an unreleased version (or is resuming `--publish` at an already-tagged HEAD).
+- Every extension being released has a matching changelog section in its `CHANGELOG.md`.
+- Every VSIX being released exists in `dist/` after packaging.

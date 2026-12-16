@@ -37,7 +37,8 @@ import { getWSLNetworkingMode, ProvisioningResults, ProxyProvisionRequest, setDe
 import { handleRTTConfigureEvent } from "../common/rtt-source";
 import { AICockpit } from "./ai-cockpit";
 import { mkdirSync, writeFileSync, existsSync, readFileSync } from "fs";
-import { checkProxyCommand, probeAgentStatusCommand, promptProxyInstallOnce, registerProxyHello } from "./activate-proxy";
+import { checkProxyCommand, ensureRemoteAgentProvisioned, probeAgentStatusCommand, promptProxyInstallOnce, registerProxyHello } from "./activate-proxy";
+import { PROXY_START_CMD } from "./proxy-ext-policy";
 interface SVDInfo {
     expression: RegExp;
     path: string;
@@ -989,20 +990,26 @@ class MyUriHandler implements vscode.UriHandler {
             })();
             logTmp(`[mcu-debug] handleUri parsed request: ${JSON.stringify(obj)}`);
             if (obj && obj.v === 1 && obj.api && obj.resultsFile) {
-                let error = "";
                 const cmd = `mcu-debug-proxy.${obj.api}`;
-                try {
-                    const args = obj.args || [];
-                    vscode.commands.executeCommand(cmd, ...args).then((res) => {
+                void (async () => {
+                    try {
+                        let args = obj.args || [];
+                        if (cmd === PROXY_START_CMD && vscode.env.remoteName !== undefined && args.length < 2) {
+                            const agentRef = await ensureRemoteAgentProvisioned(this.context.extensionPath, this.context.extension.packageJSON.version as string);
+                            if (agentRef) {
+                                args = [...args, agentRef];
+                            }
+                        }
+                        const res = await vscode.commands.executeCommand(cmd, ...args);
                         if (res) {
                             this.depositProvision(obj, "", res);
                         } else {
                             this.depositProvision(obj, `No result returned from command: ${cmd}`, undefined);
                         }
-                    });
-                } catch (e) {
-                    this.depositProvision(obj, cmd + ": Error: " + (e ? e.toString() : "unknown error"), undefined);
-                }
+                    } catch (e) {
+                        this.depositProvision(obj, cmd + ": Error: " + (e ? e.toString() : "unknown error"), undefined);
+                    }
+                })();
             }
         }
     }

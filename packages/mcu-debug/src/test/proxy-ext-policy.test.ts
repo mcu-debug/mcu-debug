@@ -1,6 +1,6 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import { compareVersions, isPreReleaseVersion, needsProxyExtension, parseProxyIdentity, shouldPinInstall } from "../frontend/proxy-ext-policy";
+import { classifyDaemonCompatibility, compareVersions, isPreReleaseVersion, isProxyVersionCompatible, MIN_PROXY_VERSION, needsProxyExtension, parseProxyIdentity } from "../frontend/proxy-ext-policy";
 
 describe("needsProxyExtension", () => {
     it("says no when hostConfig is absent or switched off", () => {
@@ -76,27 +76,47 @@ describe("compareVersions", () => {
     });
 });
 
-describe("shouldPinInstall", () => {
-    it("pins forwards, to pull an older proxy up to our version", () => {
-        assert.equal(shouldPinInstall("0.1.14", "0.1.15"), true);
+describe("isProxyVersionCompatible", () => {
+    it("accepts equal or newer proxy versions and rejects older ones", () => {
+        assert.equal(isProxyVersionCompatible("0.2.0", "0.2.1"), false);
+        assert.equal(isProxyVersionCompatible("0.2.1", "0.2.1"), true);
+        assert.equal(isProxyVersionCompatible("0.2.9", "0.2.1"), true);
+        assert.equal(isProxyVersionCompatible("1.0.0", "0.2.1"), true);
     });
 
-    it("never pins backwards -- that would downgrade the user's machine", () => {
-        // On a remote setup the proxy runs where the user is sitting. Silently rolling it back
-        // to match us is worse than living with a mismatch and warning about it.
-        assert.equal(shouldPinInstall("0.1.16", "0.1.15"), false);
-        assert.equal(shouldPinInstall("0.2.0", "0.1.15"), false);
+    it("uses MIN_PROXY_VERSION by default and is tolerant of unparseable strings", () => {
+        assert.equal(isProxyVersionCompatible(MIN_PROXY_VERSION), true);
+        assert.equal(isProxyVersionCompatible("0.2.0"), false);
+        assert.equal(isProxyVersionCompatible("weird", "0.2.1"), true);
+    });
+});
+
+describe("classifyDaemonCompatibility", () => {
+    it("returns ok when daemon is missing, equal, or older", () => {
+        assert.equal(classifyDaemonCompatibility("0.2.2", 1, undefined, undefined), "ok");
+        assert.equal(classifyDaemonCompatibility("0.2.2", 1, "0.2.2", 1), "ok");
+        assert.equal(classifyDaemonCompatibility("0.2.3", 1, "0.2.2", 1), "ok");
     });
 
-    it("does nothing when the versions match or cannot be compared", () => {
-        assert.equal(shouldPinInstall("0.1.15", "0.1.15"), false);
-        assert.equal(shouldPinInstall("weird", "0.1.15"), false);
+    it("returns newer-compatible when daemon is newer on the same protocol or unknown protocol", () => {
+        assert.equal(classifyDaemonCompatibility("0.2.2", 1, "0.2.3", 1), "newer-compatible");
+        assert.equal(classifyDaemonCompatibility("0.2.2", 1, "0.2.3", 0), "newer-compatible");
+        assert.equal(classifyDaemonCompatibility("0.2.2", 1, "0.2.3", undefined), "newer-compatible");
+    });
+
+    it("returns newer-incompatible when daemon is newer and speaks a different protocol", () => {
+        assert.equal(classifyDaemonCompatibility("0.2.2", 1, "0.3.0", 2), "newer-incompatible");
     });
 });
 
 describe("parseProxyIdentity", () => {
-    it("accepts the { version } shape that ping and hello both send", () => {
+    it("accepts { version } and optional platform/arch fields", () => {
         assert.deepEqual(parseProxyIdentity({ version: "0.2.0" }), { version: "0.2.0" });
+        assert.deepEqual(parseProxyIdentity({ version: "0.2.2", platform: "darwin", arch: "arm64" }), {
+            version: "0.2.2",
+            platform: "darwin",
+            arch: "arm64",
+        });
         // Extra fields from a newer proxy are ignored, not rejected.
         assert.deepEqual(parseProxyIdentity({ version: "0.2.0", extra: 1 }), { version: "0.2.0" });
     });

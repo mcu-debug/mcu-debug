@@ -1,6 +1,9 @@
 // VscodeAdapter implements IHostAdapter using VS Code extension APIs.
 import * as vscode from "vscode";
 import * as fs from "fs";
+import type { ProxyLaunchResults } from "@mcu-debug/shared";
+import { ensureRemoteAgentProvisioned, handleDaemonCompatibility } from "./activate-proxy";
+import { PROXY_START_CMD } from "./proxy-ext-policy";
 import { HostConfig, ChainedConfig } from "../adapter/servers/common";
 import { IHostAdapter, ISWORTTView, IOutputChannel, ISerialPortView, IDebugSession } from "../common/host-adapter";
 import { handleHostConfig } from "../common/proxy";
@@ -103,6 +106,18 @@ export class VscodeAdapter implements IHostAdapter {
     }
 
     async executeProxyCommand<T>(command: string, ...args: unknown[]): Promise<T | null> {
+        if (command === PROXY_START_CMD && vscode.env.remoteName !== undefined) {
+            const agentRef = await ensureRemoteAgentProvisioned();
+            const finalArgs = agentRef && args.length < 2 ? [...args, agentRef] : args;
+            const result = await vscode.commands.executeCommand<T | null>(command, ...finalArgs);
+            if (result && typeof result === "object" && "serverPort" in result) {
+                const ok = await handleDaemonCompatibility(result as unknown as ProxyLaunchResults);
+                if (!ok) {
+                    return null;
+                }
+            }
+            return result;
+        }
         return vscode.commands.executeCommand<T | null>(command, ...args);
     }
 

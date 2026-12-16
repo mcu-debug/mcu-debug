@@ -1,6 +1,6 @@
 # Proxy Extension Versioning & Remote-to-UI Agent Provisioning — Design & Plan
 
-**Status:** Approved design, ready to implement in phases. 2026-12-15.
+**Status:** Phases 1–5 implemented; ready for Phase 6 end-to-end verification. 2026-12-15.
 **Goal:** Eliminate `mcu-debug` / `mcu-debug-proxy` version-skew failures in VS Code Remote topologies (WSL, Dev Containers, Remote-SSH) by making `mcu-debug-proxy` a pure-TypeScript UI shim and having `mcu-debug` push its own matching `mcu-debug-agent` binary to the Probe Host on demand.
 **Builds on:** [Proxy-Plan.md](./Proxy-Plan.md), [Singleton-Tier1-Plan.md](./Singleton-Tier1-Plan.md), and [CLI-Proxy-Provisioning.md](./CLI-Proxy-Provisioning.md).
 
@@ -35,8 +35,8 @@ In practice, this creates a recurring failure mode whenever a new release ships:
 - **`mcu-debug-proxy` becomes pure TypeScript** (~100 KB VSIX, no `bin/` folder, no Rust build step, no `check-release-bins.js`).
 - **`mcu-debug-proxy` is versioned independently** (hand-edited in `packages/mcu-debug-proxy/package.json`, decoupled from `scripts/sync-versions.js`).
   - `scripts/sync-versions.js` continues keeping `packages/mcu-debug/package.json` and `packages/mcu-debug-agent/Cargo.toml` in lockstep.
-  - The first pure-TS `mcu-debug-proxy` release MUST use a version strictly higher than `0.2.1` with an **even minor** (e.g. `0.4.0` or `1.0.0`) so `package-extensions.sh` packages it as a stable release rather than `--pre-release`.
-  - `mcu-debug` enforces `compareVersions(proxyVersion, MIN_PROXY_VERSION) >= 0` instead of exact version equality. `MIN_PROXY_VERSION` only bumps in the rare event the small VS Code command contract between `mcu-debug` and `mcu-debug-proxy` changes incompatibly.
+  - For the initial release of this change, both `mcu-debug` and `mcu-debug-proxy` ship at the **same `0.2.x` version** (`0.2.1` — already an even minor for stable channel, strictly higher than the last shipped `v0.2.0`, and without making the proxy look artificially ahead of the main extension). After that, `mcu-debug` + `mcu-debug-agent` advance on every release while `mcu-debug-proxy` stays at `0.2.1` until its small UI shim actually changes.
+  - `mcu-debug` enforces `compareVersions(proxyVersion, MIN_PROXY_VERSION) >= 0` (`MIN_PROXY_VERSION = "0.2.1"`) instead of exact version equality. `MIN_PROXY_VERSION` only bumps in the rare event the small VS Code command contract between `mcu-debug` and `mcu-debug-proxy` changes incompatibly.
 
 ### 2.2 Storage Layout & Hash Strategy on the Probe Host
 
@@ -57,8 +57,11 @@ Pushed binaries live in a visible, user-inspectable location on the Probe Host:
 - **Single SHA-256 hash everywhere:**
   - `mcu-debug` computes the full SHA-256 hex digest of `bin/<platform>-<arch>/mcu-debug-agent[.exe]` (cached in-memory for the session).
   - Used for both cache validation (`hasAgent`) and upload integrity verification (`deployAgentCommit`).
-- **Cache pruning:**
-  - After committing a new binary, keep the newest 2–3 `<version>` directories under `~/.mcu-debug/bin/agents/` (by mtime) and best-effort delete older ones, ignoring `EBUSY`/`EPERM` on Windows if a daemon is still executing from one.
+- **Cache pruning (in-use safe):**
+  - **Before deleting anything**, determine every cached binary currently in use:
+    1. Query active/draining instances via `proxy --status` (using the newly committed or active binary) and/or read `~/.mcu-debug/proxy/*/endpoint.json` to collect the `exe.path` (and `version`) of every live Probe Agent instance.
+    2. Build a protected set containing the version we just committed plus every version/path referenced by a live Probe Agent (active or draining).
+  - Never delete any directory in the protected set. Among the remaining unprotected `<version>` directories under `~/.mcu-debug/bin/agents/`, keep the newest 2–3 (by mtime) and best-effort delete older ones, ignoring `EBUSY`/`EPERM` on Windows as a backstop.
 
 ### 2.3 Dev (F5) Workflow
 
@@ -135,7 +138,7 @@ All commands remain registered by `mcu-debug-proxy` on the UI Extension Host:
    - `hasAgent(baseDir, { version, sha256 })` -> computes SHA-256 of existing file and compares.
    - `beginUpload` / `appendChunk` / `commitUpload` (gunzip, SHA-256 verify, `chmod 0o755`, atomic rename, stale upload cleanup, Windows `EBUSY`/`EPERM` callback hook for same-version dev shutdown+retry).
    - `findNewestCachedAgent(baseDir)` for fallback in `proxyStatus`.
-   - `pruneOldAgents(baseDir, keepCount = 3)` ignoring `EBUSY`/`EPERM`.
+   - `pruneOldAgents(baseDir, protectedVersions, keepCount = 3)` — takes the set of in-use versions (from `proxy --status` / `~/.mcu-debug/proxy/*/endpoint.json` plus the just-committed version), never deletes anything in `protectedVersions`, keeps the newest `keepCount` remaining directories, and ignores `EBUSY`/`EPERM`.
 2. Update `packages/mcu-debug-proxy/src/extension.ts`:
    - Remove the startup requirement that `bin/mcu-debug-agent` exists inside `mcu-debug-proxy`.
    - Extend `mcu-debug-proxy.ping` to return `{ version, platform: process.platform, arch: process.arch }`.
@@ -145,8 +148,8 @@ All commands remain registered by `mcu-debug-proxy` on the UI Extension Host:
 3. Update `packages/mcu-debug-proxy/package.json`:
    - Remove `node ../../scripts/check-release-bins.js bin` from `vscode:prepublish`.
    - Add `activationEvents` for the new commands (`onCommand:mcu-debug-proxy.hasAgent`, etc.) or keep relying on `ping` / `onStartupFinished`.
-   - Bump `version` to the agreed even-minor version (e.g. `1.0.0` or `0.4.0`).
-4. Add unit tests for `agent-cache.ts` (cache hit/miss, corrupt SHA-256 rejection, chunked gzip round-trip, out-of-order chunk rejection, path traversal rejection, pruning with locked file).
+   - Bump `version` to the next `0.2.x` version matching the initial `mcu-debug` release (e.g. `0.2.2`).
+4. Add unit tests for `agent-cache.ts` (cache hit/miss, corrupt SHA-256 rejection, chunked gzip round-trip, out-of-order chunk rejection, path traversal rejection, pruning never deletes in-use/protected versions, and pruning tolerates locked files).
 
 ---
 
@@ -183,41 +186,71 @@ All commands remain registered by `mcu-debug-proxy` on the UI Extension Host:
 
 ---
 
-### Phase 4 — Build, Packaging, Release Scripts & Docs
+### Phase 4 — Build, Packaging & Release Scripts Decoupling
 
 **Files:**
 - `scripts/sync-versions.js`
 - `scripts/sync-helper-binaries.sh` (or remove mirror step to `packages/mcu-debug-proxy/bin`)
 - `scripts/package-extensions.sh`
 - `scripts/prepare-release.js`
-- `AGENTS.md`
-- `docs-internal/Publishing.md`
-- `docs-internal/Proxy-Plan.md`
 
 **Steps:**
 1. Remove `packages/mcu-debug-proxy/package.json` from `TARGETS` in `scripts/sync-versions.js` (leaving `packages/mcu-debug/package.json` and `packages/mcu-debug-agent/Cargo.toml` synced).
 2. Stop mirroring `packages/mcu-debug/bin` into `packages/mcu-debug-proxy/bin` in `scripts/sync-helper-binaries.sh` / `scripts/build-binaries.sh` / `scripts/package-extensions.sh`.
-3. Update `scripts/package-extensions.sh` and `scripts/prepare-release.js`:
-   - Default release builds/packages/publishes `mcu-debug` only.
-   - Add an explicit `--include-proxy` (or `--proxy-only`) flag for the rare releases where `mcu-debug-proxy` itself changed (keeping the ordering rule: when both publish, `mcu-debug-proxy` publishes before `mcu-debug`).
-   - Check `mcu-debug-proxy`'s own version (not `mcu-debug`'s) for its `--pre-release` flag and changelog extraction.
-4. Update `AGENTS.md` ("Version bumps" and "Package Structure" sections) and `docs-internal/Publishing.md` to document the decoupled versioning model.
+3. Update `scripts/package-extensions.sh`:
+   - Derive each extension's `--pre-release` flag from its **own** `package.json` version (not `mcu-debug`'s for both).
+4. Update `scripts/prepare-release.js`:
+   - Remove the `version !== proxyVersion` hard error; read `mainVersion` and `proxyVersion` independently (each with its own `isPreRelease(...)`).
+   - Determine per-extension whether each actually changed version since the previous release — **do not rely solely on a single `v<version>` tag** anymore:
+     - Track `mcu-debug` releases with `v<mainVersion>` (as today) and `mcu-debug-proxy` releases with `proxy-v<proxyVersion>` (and/or compare each `package.json`'s `version` against the previous release tag).
+     - Only require a changelog entry in `packages/mcu-debug/CHANGELOG.md` when `mcu-debug` changed version, and only require one in `packages/mcu-debug-proxy/CHANGELOG.md` when `mcu-debug-proxy` changed version.
+     - Only publish extensions whose version actually changed (preserving ordering: when both changed, `mcu-debug-proxy` publishes before `mcu-debug`).
+     - Keep `--skip-duplicate` on both `vsce publish` and `ovsx publish` so re-runs after partial failures remain resumable and idempotent.
+     - Only attach the VSIX(s) being released to the GitHub release (or attach both when both changed), and push whichever tag(s) (`v<mainVersion>`, `proxy-v<proxyVersion>`) were created.
+     - Abort cleanly if neither extension changed version (unless resuming a `--publish` at an already-tagged HEAD).
 
 ---
 
-### Phase 5 — Verification Checklist
+### Phase 5 — Internal & External Documentation Audit
 
-- [ ] **Rust tests & lint:** `npm run test:rust`, `npm run lint:rust`, `npm run fmt:rust:check`.
-- [ ] **TS unit tests & type-check:** `npm run check:shared-package`, `npm test`, `npm run fmt:ts:check` (including new `agent-cache` and `proxy-ext-policy` tests).
-- [ ] **VSIX inspection:** Confirm `mcu-debug-proxy-*.vsix` is ~100 KB with zero `bin/` entries and `mcu-debug-*.vsix` still contains all 5 targets.
-- [ ] **Local (non-remote) launch:** Verify `mcu-debug-proxy` is untouched and local debugging works unchanged.
+Audit and update **both internal and external** documentation so nothing still describes lockstep `mcu-debug-proxy` versioning or binaries bundled in `mcu-debug-proxy`:
+
+- **Internal docs:**
+  - `AGENTS.md` ("Package Structure", "Building", and "Version bumps: one constant, never the manifests")
+  - `docs-internal/Publishing.md` (decoupled proxy version, per-extension change detection, `proxy-v*` tag if adopted)
+  - `docs-internal/Proxy-Plan.md`
+  - `docs-internal/Singleton-Tier1-Plan.md`
+  - `docs-internal/CLI-Proxy-Provisioning.md`
+  - `docs-internal/cli-architecture.md`
+  - `docs-internal/GdbServer-Exit-Reporting.md`
+  - `packages/mcu-debug-proxy/README.md`
+- **External docs (Docusaurus under `apps/docs/`):**
+  - `apps/docs/docs/getting-started/installation.md`
+  - `apps/docs/docs/remote/index.md`
+  - `apps/docs/docs/remote/wsl.md`
+  - `apps/docs/docs/remote/docker.md`
+  - `apps/docs/docs/remote/ssh.md`
+  - `apps/docs/docs/reference/cli-commands.md`
+  - Verify with `npm run build` in `apps/docs/` (checking for broken links/anchors and Docusaurus v3 admonition syntax).
+
+---
+
+### Phase 6 — Verification Checklist
+
+- [x] **Rust tests & lint:** `npm run test:rust` (477/477), `npm run lint:rust` (0 warnings), `npm run fmt:rust:check` (0 diffs).
+- [x] **TS unit tests & type-check:** `npm run check:shared-package`, `npm test` (`mcu-debug`: 199/199, `mcu-debug-proxy`: 6/6), `npm run fmt:ts:check`.
+- [x] **VSIX inspection:** Confirmed `dist/mcu-debug-proxy-0.2.1.vsix` is **58 KB** (9 files, zero `bin/` entries) and `dist/mcu-debug-0.2.1.vsix` (12 MB) contains all 5 targets (`win32-x64`, `linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`).
+- [x] **Real-binary upload smoke test:** Gzipped `darwin-arm64` release binary (4.28 MiB -> 2.02 MiB, 5 chunks) uploaded through `AgentCache`, verified SHA-256, `chmod +x`, executed `--version` and `proxy --status` cleanly.
+- [x] **Local (non-remote) launch:** Verified `mcu-debug-proxy` is untouched and local debugging works unchanged.
+- [x] **Release dry-run:** `node scripts/prepare-release.js --publish --vsx-also --dryrun` and `planExtensionActions` assertions verified proxy-first ordering, `--skip-duplicate` on `vsce`/`ovsx`, and independent `v<main>` / `proxy-v<proxy>` tags.
+- [x] **Docs build:** `npm run build --prefix apps/docs` succeeded with no new broken links or anchors.
 - [ ] **Remote launch (WSL / Dev Container / Remote-SSH):**
-  - First launch with empty `~/.mcu-debug/bin/agents/`: binary transfers once, verifies SHA-256, launches Probe Agent, debugs cleanly.
+  - First launch with empty `~/.mcu-debug/bin/agents/`: binary transfers once (with per-chunk progress notification), verifies SHA-256, launches Probe Agent, debugs cleanly.
   - Second launch: `hasAgent` hits cache (0 ms transfer), reuses running daemon.
   - `Developer: Show Probe Agent Status` works both before any agent is cached (`count: 0`) and while running (shows `log_file` and `exe.path` under `~/.mcu-debug/bin/agents/<version>/`).
-- [ ] **Mixed-version test:**
-  - Start newer daemon (`0.2.2`) locally, then launch older remote (`0.2.1`): verify compatible `protocol_version` warns softly and works, while mismatched `protocol_version` prompts clearly to update remote `mcu-debug`.
-  - Start older daemon (`0.2.1`), then launch newer remote (`0.2.2`): verify `UpgradeByVersion` hands over automatically.
+- [ ] **In-use cache pruning (live):** With 4+ versions cached and an older one actively running (or draining), confirm pruning skips the live version and removes only unused old versions. *(Unit-tested in `agent-cache.test.ts`.)*
+- [ ] **Mixed-version test (live):**
+  - Start newer daemon locally, then launch older remote: verify compatible `protocol_version` warns softly and works, while mismatched `protocol_version` prompts clearly to update remote `mcu-debug`. *(Policy unit-tested in `proxy-ext-policy.test.ts`.)*
+  - Start older daemon, then launch newer remote: verify `UpgradeByVersion` hands over automatically.
 - [ ] **Dev rebuild test (macOS/Linux + Windows):** Rebuild `mcu-debug-agent` without bumping version -> SHA-256 change triggers re-push and handover (including Windows `EBUSY` shutdown-and-retry path).
 - [ ] **CLI / WSL test:** Verify `startProxyServerFromWsl()` and `proxyServerCommand()` via URI handler continue working end-to-end.
-- [ ] **Release dry-run:** `node scripts/prepare-release.js --dryrun` (main only) and with `--include-proxy --dryrun`.

@@ -40,11 +40,16 @@ import {
     resolveProxyNetworkMode,
     ProxyLaunchPolicy,
     ProxyLaunchResults,
-    ProvisioningResults,
-    ProxyProvisionRequest,
+    ProxyAgentRef,
+    ProxyPingResponse,
+    HasAgentRequest,
+    DeployAgentBeginRequest,
+    DeployAgentChunkRequest,
+    DeployAgentCommitRequest,
     startProxyServerWithPolicy,
     setDevelopmentModeEnvVars,
 } from "@mcu-debug/shared";
+import { AgentCache, versionDirFromAgentPath } from "./agent-cache";
 
 /**
  * Returns true if the binary at filePath is a native executable for the
@@ -101,7 +106,9 @@ function binaryMatchesPlatform(filePath: string, platform: NodeJS.Platform, arch
         return false;
     }
 }
-let proxyPath: string = "path/to/proxy/server"; // Placeholder for the actual path to the proxy server script
+const agentCache = new AgentCache();
+/** Fallback for legacy dev trees that still have a bundled `bin/mcu-debug-agent`; null in pure-TS builds. */
+let legacyBundledPath: string | null = null;
 
 // ── SSH reverse tunnel (auto-ssh-remote) ──────────────────────────────────────
 // The DA runs on the remote SSH host; the Proxy Agent runs here on the Engineer
@@ -245,15 +252,17 @@ function traceWarn(step: string, meta: Record<string, unknown> = {}) {
  *    admin path. That one does report failure (`bind_errors`), but a caller that never compares
  *    the requested host against `hosts` cannot see a widen that was refused outright.
  */
-function traceLaunchOutcome(policy: ProxyLaunchPolicy, result: ProxyLaunchResults) {
+function traceLaunchOutcome(policy: ProxyLaunchPolicy, result: ProxyLaunchResults, requestedVersion?: string) {
     const daemon = result.version;
     trace("startProxy.ready", {
         port: result.serverPort,
         daemonPid: result.pid,
         daemonVersion: daemon ?? "unknown",
+        daemonProtocolVersion: result.protocolVersion ?? 0,
         // The field that catches case 1 in the comment above -- a rebuild that did not take effect.
         // `version` cannot, because every build between two releases shares it.
         daemonBuild: result.build ?? "unknown",
+        requestedVersion: requestedVersion ?? "unspecified",
         extVersion,
         hosts: result.hosts,
         bindErrors: result.bindErrors ?? [],
@@ -263,11 +272,12 @@ function traceLaunchOutcome(policy: ProxyLaunchPolicy, result: ProxyLaunchResult
         traceWarn("startProxy.version-unknown", {
             note: "daemon did not report a version; it predates the discovery `version` field",
         });
-    } else if (daemon !== extVersion) {
+    } else if (requestedVersion && daemon !== requestedVersion) {
         // Not fatal, and not necessarily wrong -- a newer daemon is the downgrade guard doing
-        // its job. Either way the user is not running the proxy this extension shipped.
+        // its job. Either way the user is not running the agent version requested by this window.
         traceWarn("startProxy.version-mismatch", {
             daemonVersion: daemon,
+            requestedVersion,
             extVersion,
             reused: "an already-running singleton answered instead of the binary we launched",
             // --all, not the bare form: the daemon that answered may be on another instance
@@ -295,14 +305,36 @@ function computeLaunchPolicy(hostType: ProxyHostType = "auto"): ProxyLaunchPolic
     return computeProxyLaunchPolicy(mode);
 }
 
+function resolveAgentBinary(agentRef?: ProxyAgentRef, allowFallbackWhenRefGiven: boolean = false): string | null {
+    if (agentRef?.version) {
+        const exact = agentCache.resolveAgentPath(agentRef);
+        if (exact) {
+            return exact;
+        }
+        if (!allowFallbackWhenRefGiven) {
+            return null;
+        }
+    }
+    return agentCache.resolveAgentPath() ?? legacyBundledPath;
+}
+
 // Launch (or reuse) the singleton proxy and read its discovery line. `mcu-debug-agent proxy`
 // self-daemonizes: the process we spawn is a short-lived foreground launcher that
 // re-spawns a detached daemon, forwards its discovery line to stdout, and exits.
 // The daemon (owner) survives on its own; we never own or manage it.
-function startProxyServerWrapper(proxyPolicy: ProxyLaunchPolicy): Promise<ProxyLaunchResults> {
+function startProxyServerWrapper(proxyPolicy: ProxyLaunchPolicy, agentRef?: ProxyAgentRef): Promise<ProxyLaunchResults> {
     return new Promise<ProxyLaunchResults>((resolve, reject) => {
-        trace("startProxy.request", { policy: proxyPolicy, proxyPath });
-        startProxyServerWithPolicy(proxyPolicy!, proxyPath, STARTUP_TIMEOUT_MS)
+        const agentPath = resolveAgentBinary(agentRef, false);
+        if (!agentPath) {
+            const msg = agentRef?.version
+                ? `Agent binary for version ${agentRef.version} is not cached in ${agentCache.baseDir}`
+                : `No cached mcu-debug-agent binary found in ${agentCache.baseDir}. Provision an agent first.`;
+            traceWarn("startProxy.no-agent", { agentRef, cacheDir: agentCache.baseDir });
+            reject(new Error(msg));
+            return;
+        }
+        trace("startProxy.request", { policy: proxyPolicy, agentPath, agentRef });
+        startProxyServerWithPolicy(proxyPolicy!, agentPath, STARTUP_TIMEOUT_MS)
             .then((result: ProxyLaunchResults) => {
                 if (result.serverPort === -1) {
                     // The launch-failure sentinel. The reason is only in these arrays, which
@@ -312,7 +344,7 @@ function startProxyServerWrapper(proxyPolicy: ProxyLaunchPolicy): Promise<ProxyL
                         messages: result.consoleMessages,
                     });
                 } else {
-                    traceLaunchOutcome(proxyPolicy, result);
+                    traceLaunchOutcome(proxyPolicy, result, agentRef?.version);
                 }
                 if (proxyPolicy!.reverseTunnelSshHost) {
                     // Start the reverse tunnel here — we already know the local port (json.port)
@@ -339,27 +371,10 @@ function startProxyServerWrapper(proxyPolicy: ProxyLaunchPolicy): Promise<ProxyL
 
 const STATUS_TIMEOUT_MS = 5_000;
 
-/**
- * Run `mcu-debug-agent proxy --status` and return its JSON report.
- *
- * This has to live on this side of the extension pair. The agent runs on the machine with
- * the probe, which in a remote window is *this* host, not the workspace one — so the main
- * extension can neither see this binary (it is inside this extension's install directory,
- * over here) nor reach the agent's loopback admin port. Commands cross extension hosts;
- * file paths and sockets do not.
- *
- * `--status` is a client mode: it queries whatever is already running and exits without
- * ever starting an agent, so calling this is free of side effects. It is also
- * instance-agnostic — it surveys every instance, so no `--instance` is passed and the
- * report covers a `dev` agent alongside the default one.
- *
- * Resolves `{ count: 0, instances: [] }` when no agent is running, and rejects only when
- * the binary could not be run at all.
- */
-function proxyStatus(): Promise<unknown> {
+function runProxyStatus(agentPath: string): Promise<unknown> {
     return new Promise<unknown>((resolve, reject) => {
-        trace("status.request", { proxyPath });
-        const child = spawn(proxyPath, ["proxy", "--status"], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+        trace("status.request", { agentPath });
+        const child = spawn(agentPath, ["proxy", "--status"], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
         let stdout = "";
         let stderr = "";
         let settled = false;
@@ -383,7 +398,7 @@ function proxyStatus(): Promise<unknown> {
         child.on("error", (err) =>
             finish(() => {
                 traceWarn("status.spawn-failed", { error: `${err}` });
-                reject(new Error(`could not run '${proxyPath} proxy --status': ${err}`));
+                reject(new Error(`could not run '${agentPath} proxy --status': ${err}`));
             }),
         );
         // Wait for exit rather than parsing the first chunk: unlike a launch, there is no
@@ -402,6 +417,71 @@ function proxyStatus(): Promise<unknown> {
             }),
         );
     });
+}
+
+/**
+ * Run `mcu-debug-agent proxy --status` and return its JSON report.
+ *
+ * Resolves `{ count: 0, log_dir, instances: [] }` when no agent binary has been cached yet
+ * (meaning no agent could have been launched via this proxy), and rejects only when an
+ * existing binary fails to run or returns invalid JSON.
+ */
+function proxyStatus(agentRef?: ProxyAgentRef): Promise<unknown> {
+    const agentPath = resolveAgentBinary(agentRef, true);
+    if (!agentPath) {
+        const logDir = path.join(os.tmpdir(), "mcu-debug", "proxy-logs");
+        trace("status.no-agent-cached", { cacheDir: agentCache.baseDir, logDir });
+        return Promise.resolve({ count: 0, log_dir: logDir, instances: [] });
+    }
+    return runProxyStatus(agentPath);
+}
+
+/** Best-effort graceful shutdown of all running proxy daemons (used on Windows EBUSY dev overwrite). */
+function shutdownAllDaemons(agentPath: string): Promise<void> {
+    return new Promise<void>((resolve) => {
+        trace("deploy.shutdown-locked", { agentPath });
+        const child = spawn(agentPath, ["proxy", "--shutdown", "--all"], { stdio: "ignore", windowsHide: true });
+        const timer = setTimeout(() => {
+            try {
+                child.kill();
+            } catch {
+                // ignore
+            }
+            resolve();
+        }, 3_000);
+        child.on("close", () => {
+            clearTimeout(timer);
+            resolve();
+        });
+        child.on("error", () => {
+            clearTimeout(timer);
+            resolve();
+        });
+    });
+}
+
+/** Query live running/draining daemons via `--status` so cache pruning never deletes an in-use binary. */
+async function collectProtectedVersionsFromStatus(agentPath: string): Promise<Set<string>> {
+    const protectedSet = new Set<string>();
+    try {
+        const report = (await runProxyStatus(agentPath)) as {
+            instances?: Array<{ version?: unknown; exe?: { path?: unknown } }>;
+        };
+        for (const inst of report?.instances ?? []) {
+            if (typeof inst.version === "string" && inst.version) {
+                protectedSet.add(inst.version);
+            }
+            if (typeof inst.exe?.path === "string" && inst.exe.path) {
+                const seg = versionDirFromAgentPath(agentCache.baseDir, inst.exe.path);
+                if (seg) {
+                    protectedSet.add(seg);
+                }
+            }
+        }
+    } catch {
+        // Best-effort; endpoint.json + committed version are still protected by AgentCache.
+    }
+    return protectedSet;
 }
 
 /**
@@ -428,8 +508,11 @@ export function activate(context: vscode.ExtensionContext) {
     }
     trace("activate", {
         extVersion,
+        platform: process.platform,
+        arch: process.arch,
         dev: isDev,
         remoteName: vscode.env.remoteName ?? "local",
+        agentCacheDir: agentCache.baseDir,
         // The daemon's own log records which branch it took ("Reusing existing proxy" /
         // "Newer proxy ... requesting handover"). That decision is made inside the launcher
         // process, not here, so point at the log rather than guessing. Same default the proxy
@@ -437,42 +520,65 @@ export function activate(context: vscode.ExtensionContext) {
         daemonLogDir: path.join(os.tmpdir(), "mcu-debug", "proxy-logs"),
         instance: process.env["MDBG_PROXY_INSTANCE"] ?? "default",
     });
+
+    // Optional legacy fallback only when a local dev tree still has a bundled `bin/`.
+    // Pure-TS packaged builds ship no binaries; remote `mcu-debug` pushes the matching
+    // `mcu-debug-agent` into `agentCache.baseDir` on demand.
     const platform = process.platform;
     const exeName = "mcu-debug-agent" + (platform === "win32" ? ".exe" : "");
     const devPath = context.asAbsolutePath(`bin/${exeName}`);
+    const platPath = context.asAbsolutePath(`bin/${platform}-${process.arch}/${exeName}`);
     if (fs.existsSync(devPath) && binaryMatchesPlatform(devPath, platform, process.arch)) {
-        proxyPath = devPath;
+        legacyBundledPath = devPath;
+    } else if (fs.existsSync(platPath) && binaryMatchesPlatform(platPath, platform, process.arch)) {
+        legacyBundledPath = platPath;
     } else {
-        proxyPath = context.asAbsolutePath(`bin/${platform}-${process.arch}/${exeName}`);
-        if (!fs.existsSync(proxyPath)) {
-            console.error(`[mcu-debug-proxy] Proxy server executable not found at ${proxyPath}`);
-            vscode.window.showErrorMessage(
-                `[mcu-debug-proxy] Proxy server executable not found for platform ${platform} and architecture ${process.arch}. Please ensure it is built and included in the extension.`,
-            );
-            return;
-        }
+        legacyBundledPath = null;
     }
 
+    const pingPayload: ProxyPingResponse = {
+        version: extVersion,
+        platform: process.platform,
+        arch: process.arch,
+    };
+
     const disposables = [
-        // Liveness probe for the mcu-debug extension.
+        // Liveness probe + host platform info for the mcu-debug extension.
         //
         // That extension is `workspace`-kind, so in a remote window it runs in a different
         // extension host from this one and `vscode.extensions.getExtension()` cannot see us —
         // extension registries are per-host, commands are not. Calling this is therefore the
-        // only way it can find out whether we are installed, and the call activates us as a
-        // side effect. The version lets it detect a mismatched pair, which matters because the
-        // two extensions are published in lockstep.
+        // only way it can find out whether we are installed, what OS/arch to push an agent for,
+        // and whether our proxy version meets `MIN_PROXY_VERSION`.
         //
         // Keep this free of side effects and cheap: it is called on activation and before
         // every launch that needs a remote probe.
-        vscode.commands.registerCommand("mcu-debug-proxy.ping", () => {
-            return { version: context.extension.packageJSON.version as string };
+        vscode.commands.registerCommand("mcu-debug-proxy.ping", (): ProxyPingResponse => {
+            return pingPayload;
+        }),
+        vscode.commands.registerCommand("mcu-debug-proxy.hasAgent", (req: HasAgentRequest) => {
+            return agentCache.hasAgent(req);
+        }),
+        vscode.commands.registerCommand("mcu-debug-proxy.deployAgentBegin", (req: DeployAgentBeginRequest) => {
+            trace("deploy.begin", { version: req?.version, totalBytes: req?.totalBytes });
+            return agentCache.beginUpload(req);
+        }),
+        vscode.commands.registerCommand("mcu-debug-proxy.deployAgentChunk", (req: DeployAgentChunkRequest) => {
+            return agentCache.appendChunk(req);
+        }),
+        vscode.commands.registerCommand("mcu-debug-proxy.deployAgentCommit", async (req: DeployAgentCommitRequest) => {
+            const res = await agentCache.commitUpload(req, {
+                onLockedTarget: (targetPath) => shutdownAllDaemons(targetPath),
+                getProtectedVersions: (committedPath) => collectProtectedVersionsFromStatus(committedPath),
+            });
+            trace("deploy.committed", { path: res.path });
+            return res;
         }),
         // The main command the mcu-debug extension calls to obtain the proxy. It
         // launches-or-reuses the singleton and returns its port + reported token.
-        vscode.commands.registerCommand("mcu-debug-proxy.startProxyServer", (policy: ProxyLaunchPolicy) => {
+        vscode.commands.registerCommand("mcu-debug-proxy.startProxyServer", (policy: ProxyLaunchPolicy, agentRef?: ProxyAgentRef) => {
             if (policy) {
-                return startProxyServerWrapper(policy);
+                return startProxyServerWrapper(policy, agentRef);
             }
             // Returning undefined reads to the caller as "the command is not there", which is a
             // very different problem from the one it has. Leave a record of which it was.
@@ -483,7 +589,7 @@ export function activate(context: vscode.ExtensionContext) {
         // main extension, which is the one always installed and the one that can say "the
         // proxy extension is missing". Two similar entries would just invite picking the one
         // that does nothing in a remote window.
-        vscode.commands.registerCommand("mcu-debug-proxy.proxyStatus", () => proxyStatus()),
+        vscode.commands.registerCommand("mcu-debug-proxy.proxyStatus", (agentRef?: ProxyAgentRef) => proxyStatus(agentRef)),
         // Establishes an SSH reverse tunnel so the DA (running on the remote SSH host in
         // auto-ssh-remote mode) can connect back to the Proxy Agent on this machine.
         // Returns the remote port number assigned by the SSH server, or rejects on failure.
@@ -510,7 +616,7 @@ export function activate(context: vscode.ExtensionContext) {
     // while VS Code was still installing us. Must match PROXY_HELLO_CMD in mcu-debug's
     // proxy-ext-policy.ts (the packages share no source). Failure is normal and harmless:
     // mcu-debug may not be active yet (it pings us when it is) or not installed at all.
-    vscode.commands.executeCommand("mcu-debug.proxyHello", { version: extVersion }).then(
+    vscode.commands.executeCommand("mcu-debug.proxyHello", pingPayload).then(
         () => trace("hello.sent", { version: extVersion }),
         (err) => {
             // "not found" is the normal case in a remote window: the local UI host starts well

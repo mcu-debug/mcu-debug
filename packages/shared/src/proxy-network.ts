@@ -87,9 +87,66 @@ export interface ProxyLaunchResults {
     build?: string;
     /** PID of the daemon serving us. Same caveat as `version`: it may be a reused daemon. */
     pid?: number;
+    /** Wire-protocol generation reported by the running daemon (`0` or undefined if older). */
+    protocolVersion?: number;
     /** Set when ProxyLaunchPolicy.reverseTunnelSshHost was provided.
      *  The port on the remote SSH host's loopback that forwards back to serverPort here. */
     reverseTunnelPort?: number;
+}
+
+/** Expected Funnel Protocol generation matching `singleton::FUNNEL_PROTOCOL_VERSION` in Rust. */
+export const FUNNEL_PROTOCOL_VERSION = 1;
+
+/** Identifies a specific `mcu-debug-agent` binary cached on the Probe Host. */
+export interface ProxyAgentRef {
+    version: string;
+    sha256?: string;
+}
+
+/** Reply returned by `mcu-debug-proxy.ping`. */
+export interface ProxyPingResponse {
+    version: string;
+    platform?: NodeJS.Platform;
+    arch?: string;
+}
+
+export interface HasAgentRequest {
+    version: string;
+    sha256: string;
+}
+
+export interface HasAgentResponse {
+    present: boolean;
+    path?: string;
+}
+
+export interface DeployAgentBeginRequest {
+    version: string;
+    sha256: string;
+    encoding: "gzip";
+    totalBytes: number;
+}
+
+export interface DeployAgentBeginResponse {
+    uploadId: string;
+}
+
+export interface DeployAgentChunkRequest {
+    uploadId: string;
+    seq: number;
+    dataBase64: string;
+}
+
+export interface DeployAgentChunkResponse {
+    ok: boolean;
+}
+
+export interface DeployAgentCommitRequest {
+    uploadId: string;
+}
+
+export interface DeployAgentCommitResponse {
+    path: string;
 }
 
 export function resolveProxyNetworkMode(hostType: ProxyHostType = "auto", remoteName?: string): ProxyNetworkMode {

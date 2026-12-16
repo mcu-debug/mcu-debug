@@ -847,6 +847,7 @@ fn reuse_existing(ep: &singleton::Endpoint, args: &ProxyArgs) {
         ep.pid,
         &ep.version,
         &ep.build,
+        ep.protocol_version,
         Some(ep.token.as_str()),
         &hosts,
         bind_errors,
@@ -1089,6 +1090,7 @@ pub fn run(mut args: ProxyArgs) -> Result<()> {
         instance: instance.name.clone(),
         pid: std::process::id(),
         version: singleton::self_version(),
+        protocol_version: singleton::FUNNEL_PROTOCOL_VERSION,
         build: singleton::self_build(),
         port: local_port,
         // The address a client most likely wants to dial: what was asked for, if it
@@ -1230,6 +1232,7 @@ pub fn run(mut args: ProxyArgs) -> Result<()> {
         std::process::id(),
         &singleton::self_version(),
         &singleton::self_build(),
+        singleton::FUNNEL_PROTOCOL_VERSION,
         Some(token.as_str()),
         &bound_hosts,
         std::mem::take(&mut bind_errors),

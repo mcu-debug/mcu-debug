@@ -108,6 +108,13 @@ pub fn list_instances() -> Result<Vec<Instance>> {
     Ok(out)
 }
 
+/// Wire-protocol generation spoken on the funnel and admin channels.
+///
+/// Bumped only on genuinely breaking wire changes. Carried in `Endpoint`, `Discovery`,
+/// and `StatusInfo` so a remote client that ends up reusing a newer running daemon can
+/// tell a compatible minor upgrade from a breaking one. `0` means a proxy predating the field.
+pub const FUNNEL_PROTOCOL_VERSION: u32 = 1;
+
 /// `Endpoint::state` for a proxy serving its instance.
 pub const STATE_ACTIVE: &str = "active";
 /// `Endpoint::state` for a proxy that is handing its instance over or shutting down. Written
@@ -123,6 +130,10 @@ pub struct Endpoint {
     pub pid: u32,
     /// semver of the running proxy binary (`CARGO_PKG_VERSION`).
     pub version: String,
+    /// Wire-protocol generation spoken by this proxy ([`FUNNEL_PROTOCOL_VERSION`]).
+    /// `0` when parsed from a record written by a proxy predating this field.
+    #[serde(default)]
+    pub protocol_version: u32,
     /// Which *build* of that version is running: short commit hash, plus `+dirty`.
     ///
     /// `version` cannot answer "am I talking to the binary I just built", because every build
@@ -709,6 +720,10 @@ pub struct Discovery {
     /// *running* proxy's build, not ours. Empty from a proxy predating the field.
     #[serde(default)]
     pub build: String,
+    /// Wire-protocol generation spoken by the proxy at `port` (on the reuse path, the *running*
+    /// proxy's [`FUNNEL_PROTOCOL_VERSION`], not ours). `0` from a proxy predating the field.
+    #[serde(default)]
+    pub protocol_version: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
     /// Every address the proxy accepts on. The caller compares what it asked for
@@ -722,12 +737,14 @@ pub struct Discovery {
 }
 
 /// `version` is the version of the proxy at `port` — see [`Discovery::version`]. Callers on the
-/// reuse path must pass the running proxy's version, not their own.
+/// reuse path must pass the running proxy's version and `protocol_version`, not their own.
+#[allow(clippy::too_many_arguments)]
 pub fn print_discovery(
     port: u16,
     pid: u32,
     version: &str,
     build: &str,
+    protocol_version: u32,
     token: Option<&str>,
     hosts: &[String],
     bind_errors: Vec<BindError>,
@@ -738,6 +755,7 @@ pub fn print_discovery(
         pid,
         version: version.to_string(),
         build: build.to_string(),
+        protocol_version,
         token: token.map(|t| t.to_string()),
         hosts: hosts.to_vec(),
         bind_errors,
@@ -750,7 +768,7 @@ pub fn print_discovery(
             log::error!("failed to serialize discovery: {e}");
             let out_token = token.map(|t| format!(", \"token\": \"{t}\"")).unwrap_or_default();
             println!(
-                "{{\"status\": \"ready\", \"port\": {port}, \"pid\": {pid}, \"version\": \"{version}\", \"build\": \"{build}\"{out_token}}}"
+                "{{\"status\": \"ready\", \"port\": {port}, \"pid\": {pid}, \"version\": \"{version}\", \"build\": \"{build}\", \"protocol_version\": {protocol_version}{out_token}}}"
             );
         }
     }
@@ -789,6 +807,7 @@ mod discovery_version_tests {
             pid: 42,
             version: version.to_string(),
             build: "abc1234".to_string(),
+            protocol_version: FUNNEL_PROTOCOL_VERSION,
             token: Some("deadbeef".to_string()),
             hosts: vec!["127.0.0.1".to_string()],
             bind_errors: Vec::new(),
@@ -801,6 +820,10 @@ mod discovery_version_tests {
     fn version_is_serialized() {
         let line = serde_json::to_string(&sample("0.1.11")).unwrap();
         assert!(line.contains(r#""version":"0.1.11""#), "missing version in {line}");
+        assert!(
+            line.contains(&format!(r#""protocol_version":{FUNNEL_PROTOCOL_VERSION}"#)),
+            "missing protocol_version in {line}"
+        );
     }
 
     /// A discovery line from a proxy that predates the field must still parse. Those exist in
@@ -812,6 +835,7 @@ mod discovery_version_tests {
         let old = r#"{"status":"ready","port":5689,"pid":42,"token":"deadbeef","hosts":["127.0.0.1"]}"#;
         let d: Discovery = serde_json::from_str(old).expect("must tolerate a missing version");
         assert_eq!(d.version, "");
+        assert_eq!(d.protocol_version, 0);
         assert_eq!(d.port, 5689);
     }
 
@@ -820,6 +844,7 @@ mod discovery_version_tests {
         let line = serde_json::to_string(&sample("1.2.3")).unwrap();
         let back: Discovery = serde_json::from_str(&line).unwrap();
         assert_eq!(back.version, "1.2.3");
+        assert_eq!(back.protocol_version, FUNNEL_PROTOCOL_VERSION);
         assert_eq!(back.token.as_deref(), Some("deadbeef"));
     }
 }
@@ -837,6 +862,7 @@ mod endpoint_bind_host_tests {
                      "port":5000,"token":"t","state":"active","started_at_unix":1}"#;
         let ep: Endpoint = serde_json::from_str(v1).expect("v1 record must still parse");
         assert_eq!(ep.bind_host, "127.0.0.1");
+        assert_eq!(ep.protocol_version, 0);
         assert_eq!(ep.port, 5000);
     }
 
@@ -848,6 +874,7 @@ mod endpoint_bind_host_tests {
                 instance: "default".to_string(),
                 pid: 1,
                 version: "0.1.9".to_string(),
+                protocol_version: FUNNEL_PROTOCOL_VERSION,
                 build: "abc1234".to_string(),
                 port: 5000,
                 bind_host: host.to_string(),
@@ -860,6 +887,7 @@ mod endpoint_bind_host_tests {
             let text = serde_json::to_string(&ep).unwrap();
             let back: Endpoint = serde_json::from_str(&text).unwrap();
             assert_eq!(back.bind_host, host);
+            assert_eq!(back.protocol_version, FUNNEL_PROTOCOL_VERSION);
             assert!(back.hosts.contains(&host.to_string()));
         }
     }
@@ -1235,6 +1263,7 @@ mod exe_status_tests {
         assert_eq!(info.exe, ExeStatus::default());
         assert!(!info.exe.replaced_since_start);
         assert_eq!(info.log_file, None);
+        assert_eq!(info.protocol_version, 0);
     }
 }
 
@@ -1268,6 +1297,7 @@ mod holder_tests {
             instance: "test".into(),
             pid,
             version: "0.1.16".into(),
+            protocol_version: FUNNEL_PROTOCOL_VERSION,
             build: "abc1234".into(),
             port: 5000,
             bind_host: "127.0.0.1".into(),

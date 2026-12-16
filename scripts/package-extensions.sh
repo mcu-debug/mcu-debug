@@ -19,13 +19,21 @@ fi
 
 # Pre-release marking must happen at PACKAGE time, not publish time: the flag is baked into
 # the VSIX. Convention (shared with prepare-release.js): odd minor version => pre-release.
-PRERELEASE_FLAG=""
-if node -e "const v=require('./packages/mcu-debug/package.json').version; process.exit(parseInt(v.split('.')[1],10) % 2 === 1 ? 0 : 1)"; then
-	PRERELEASE_FLAG="--pre-release"
-	echo "==> Odd minor version detected -> packaging as PRE-RELEASE"
-else
-	echo "==> Even minor version detected -> packaging as a STABLE release"
-fi
+# Each extension derives its own flag from its own package.json since mcu-debug-proxy is
+# versioned independently as a pure-TS UI shim.
+prerelease_flag_for() {
+	local pkg_json="$1"
+	if node -e "const v=require('$pkg_json').version; process.exit(parseInt(v.split('.')[1],10) % 2 === 1 ? 0 : 1)"; then
+		echo "--pre-release"
+	else
+		echo ""
+	fi
+}
+
+MAIN_PRERELEASE_FLAG="$(prerelease_flag_for ./packages/mcu-debug/package.json)"
+PROXY_PRERELEASE_FLAG="$(prerelease_flag_for ./packages/mcu-debug-proxy/package.json)"
+echo "==> mcu-debug channel:       ${MAIN_PRERELEASE_FLAG:-STABLE}"
+echo "==> mcu-debug-proxy channel: ${PROXY_PRERELEASE_FLAG:-STABLE}"
 echo ""
 
 echo "==> Build mode preflight..."
@@ -42,8 +50,9 @@ fi
 echo ""
 
 # This is the one place packaging builds Rust: `vscode:prepublish` (run by `vsce package` below)
-# only checks the binaries exist. MCU_DEBUG_RUST_PREBUILT=1 skips it when the caller has just
-# built them -- prepare-release.js does, since its `npm run build` already ran a prod Rust build.
+# only checks the binaries exist (in mcu-debug; mcu-debug-proxy is pure TS with no binaries).
+# MCU_DEBUG_RUST_PREBUILT=1 skips it when the caller has just built them -- prepare-release.js
+# does, since its `npm run build` already ran a prod Rust build.
 if [[ "${MCU_DEBUG_RUST_PREBUILT:-}" == "1" ]]; then
 	echo "==> Skipping Rust build (MCU_DEBUG_RUST_PREBUILT=1)"
 else
@@ -51,19 +60,16 @@ else
 	bash ./scripts/build-binaries.sh prod
 fi
 
-echo "==> Syncing helper binaries for both extensions..."
-bash ./scripts/sync-helper-binaries.sh
-
 echo "==> Packaging mcu-debug..."
 cd packages/mcu-debug
 rm -f ./*.vsix
-vsce package --no-dependencies $PRERELEASE_FLAG --out ../../dist/
+vsce package --no-dependencies $MAIN_PRERELEASE_FLAG --out ../../dist/
 
 echo ""
-echo "==> Packaging mcu-debug-proxy..."
+echo "==> Packaging mcu-debug-proxy (pure TS)..."
 cd ../mcu-debug-proxy
 rm -f ./*.vsix
-vsce package --no-dependencies $PRERELEASE_FLAG --out ../../dist/
+vsce package --no-dependencies $PROXY_PRERELEASE_FLAG --out ../../dist/
 
 echo ""
 echo "✓ Extensions packaged in ./dist/"

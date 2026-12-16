@@ -178,9 +178,10 @@ match. Look under the installed extension's `bin` directory:
 `<platform>` is one of `linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`, or `win32-x64`
 (where the file is `mcu-debug-agent.exe`). Pick the one matching the **remote** host, not your own machine.
 
-The `mcu-debug-proxy` extension carries an identical `bin` directory, so either will do. Adjust
-the root for your setup: `~/.vscode-insiders/extensions` for Insiders, `%USERPROFILE%\.vscode\extensions`
-on Windows.
+`mcu-debug-agent` ships only inside the main `mcu-debug` extension (the `mcu-debug-proxy` extension
+is pure TypeScript and caches copies pushed to `~/.mcu-debug/bin/agents/<version>/` on demand).
+Adjust the root for your setup: `~/.vscode-insiders/extensions` for Insiders,
+`%USERPROFILE%\.vscode\extensions` on Windows.
 
 Copying it to a lab server is then one command:
 

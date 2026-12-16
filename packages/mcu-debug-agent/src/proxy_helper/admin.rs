@@ -136,6 +136,10 @@ pub struct StatusInfo {
     /// handover) still parses.
     #[serde(default)]
     pub log_file: Option<String>,
+    /// Wire-protocol generation spoken by this proxy ([`singleton::FUNNEL_PROTOCOL_VERSION`]).
+    /// `0` when parsed from an older proxy predating the field.
+    #[serde(default)]
+    pub protocol_version: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -282,6 +286,7 @@ fn dispatch(req: &AdminRequest, ctx: &Arc<AdminContext>, peer_is_loopback: bool)
                 // we started with, and the one certain to share a filesystem with the file.
                 exe: singleton::ExeStatus::describe(&ctx.exe),
                 log_file: ctx.log_file.clone(),
+                protocol_version: singleton::FUNNEL_PROTOCOL_VERSION,
             }),
             closed: Vec::new(),
             hosts: Vec::new(),

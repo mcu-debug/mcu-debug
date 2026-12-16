@@ -50,9 +50,13 @@ MCU-Debug**. The marketplace install handles ordering for you; a manual VSIX ins
 **From a terminal:**
 
 ```sh
-code --install-extension path/to/mcu-debug-proxy-<version>.vsix
+code --install-extension path/to/mcu-debug-proxy-<proxy-version>.vsix
 code --install-extension path/to/mcu-debug-<version>.vsix
 ```
+
+`MCU-Debug Proxy Server` is pure TypeScript and versioned independently from `MCU-Debug`, so its
+version number does not need to match `MCU-Debug` exactly (and new `MCU-Debug` releases only include
+a new proxy VSIX when the proxy itself changes).
 
 If your workspace is in WSL, a dev container, or on a Remote-SSH host, install **MCU-Debug** on
 that side as well — the marketplace install offers to do this for you, but a VSIX install cannot.

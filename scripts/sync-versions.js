@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Edit VERSION here to update all packages in sync.
+// Edit VERSION here to update mcu-debug and mcu-debug-agent in lockstep.
+// packages/mcu-debug-proxy/package.json is versioned independently (pure-TS UI shim).
 const VERSION = "0.2.1";
 
 const fs = require("fs");
@@ -8,7 +9,6 @@ const path = require("path");
 const ROOT = path.join(__dirname, "..");
 const TARGETS = [
     { label: "packages/mcu-debug/package.json", path: path.join(ROOT, "packages", "mcu-debug", "package.json"), type: "json" },
-    { label: "packages/mcu-debug-proxy/package.json", path: path.join(ROOT, "packages", "mcu-debug-proxy", "package.json"), type: "json" },
     { label: "packages/mcu-debug-agent/Cargo.toml", path: path.join(ROOT, "packages", "mcu-debug-agent", "Cargo.toml"), type: "cargo" },
 ];
 

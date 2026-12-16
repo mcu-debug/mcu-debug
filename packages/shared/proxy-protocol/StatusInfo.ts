@@ -36,4 +36,9 @@ export type StatusInfo = {
      * handover) still parses.
      */
     log_file: string | null;
+    /**
+     * Wire-protocol generation spoken by this proxy ([`singleton::FUNNEL_PROTOCOL_VERSION`]).
+     * `0` when parsed from an older proxy predating the field.
+     */
+    protocol_version: number;
 };

@@ -24,12 +24,13 @@ a different machine than your workspace. When it is needed and missing, you are 
 offered the install. Purely local debugging never asks, and having it installed anyway costs you
 nothing: no UI, nothing running.
 
-> ⚠️ **Uninstalling it no longer breaks MCU-Debug, but keeping it is still the easier path.**
+> ⚠️ **Uninstalling it no longer breaks MCU-Debug, and keeping it is lightweight.**
 > Up to v0.1.14 this extension was a declared dependency and VS Code refused to load MCU-Debug
-> without it. That is gone — it could never be satisfied in a remote workspace, which broke
-> MCU-Debug there entirely. Today a missing proxy only costs you a prompt at the moment you next
-> need remote debugging. The reason to leave it installed is that the two are versioned in
-> lockstep and are expected to match: kept in place, it updates alongside MCU-Debug on its own.
+> without it. Today a missing proxy only costs you a prompt when you next need remote debugging.
+> This extension is pure TypeScript (~100 KB) and versioned independently from MCU-Debug — when a
+> remote workspace starts debugging, MCU-Debug automatically provisions its exact matching
+> `mcu-debug-agent` binary into `~/.mcu-debug/bin/agents/<version>/` on this machine, so the proxy
+> rarely needs updating.
 
 ## How it works
 
@@ -88,9 +89,10 @@ begins. They exist for diagnostics and for setups that need a proxy running ahea
 
 ## Status
 
-This extension is in preview and is versioned in lockstep with MCU-Debug, so the two always
-install as a matched pair. Please report anything that misbehaves — remote setups vary enormously
-and real-world reports are the most useful thing we can get.
+This extension is a lightweight pure-TypeScript UI companion for MCU-Debug and is versioned
+independently (MCU-Debug checks a minimum compatible proxy version and supplies its own matching
+Probe Agent binary automatically). Please report anything that misbehaves — remote setups vary
+enormously and real-world reports are the most useful thing we can get.
 
 - [Issues](https://github.com/mcu-debug/mcu-debug/issues)
 - [Changelog](https://github.com/mcu-debug/mcu-debug/blob/main/packages/mcu-debug-proxy/CHANGELOG.md)

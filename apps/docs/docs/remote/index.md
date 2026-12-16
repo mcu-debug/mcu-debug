@@ -334,6 +334,6 @@ your other projects use.
 
 ## Prerequisites
 
-- The `mcu-debug proxy` binary must be available on the host machine (the machine where the probe is connected). Using the `mcu-debug-proxy` extension in VSCode makes this simple. Note: We create version independent scripts in `~/.mcu-debug/bin` directory to access the proxy server but you have to load the `mcu-debug` extension into VSCode atleast once per version. It is totally transparent using the `mcu-debug proxy` extension
+- The `mcu-debug-agent` binary must be available on the host machine (the machine where the probe is connected). In VS Code Remote setups (WSL, Dev Containers, Remote-SSH), the `mcu-debug-proxy` extension handles this transparently: `mcu-debug` pushes its exact matching binary into `~/.mcu-debug/bin/agents/<version>/` on first launch and reuses it from cache on subsequent launches. For standalone CLI usage, version-independent wrapper scripts are installed in `~/.mcu-debug/bin`.
 - For SSH mode: SSH access to the host (key-based authentication recommended)
 - For WSL and Docker: the proxy may need to be started manually if not using VS Code Remote extensions. See [SSH configuration](ssh.md)

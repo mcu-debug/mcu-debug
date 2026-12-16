@@ -705,9 +705,14 @@ mod tests {
             "a draining proxy must still answer status, got {line:?}"
         );
         let resp: admin::AdminResponse = serde_json::from_str(line.trim()).expect("valid admin reply");
+        let status = resp.status.expect("status payload");
         assert_eq!(
-            resp.status.and_then(|s| s.log_file).as_deref(),
+            status.log_file.as_deref(),
             Some("/nonexistent/proxy-helper_test_rCURRENT.log")
+        );
+        assert_eq!(
+            status.protocol_version,
+            crate::proxy_helper::singleton::FUNNEL_PROTOCOL_VERSION
         );
 
         // Session: first byte 0x00, refused promptly. The deadline is well inside

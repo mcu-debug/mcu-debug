@@ -13,7 +13,8 @@ This file captures architectural facts that are not obvious from reading the cod
 
 | Document                                                       | What it covers                                                                                                    |
 | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| [docs-internal/Proxy-Plan.md](docs-internal/Proxy-Plan.md)     | Definitive topology for remote probe support — two scenarios, terminology, Funnel Protocol                        |
+| [docs-internal/Proxy-Plan.md](docs-internal/Proxy-Plan.md)                   | Definitive topology for remote probe support — two scenarios, terminology, Funnel Protocol                         |
+| [docs-internal/Proxy-Versioning-Plan.md](docs-internal/Proxy-Versioning-Plan.md) | Pure-TS `mcu-debug-proxy` architecture, remote-to-UI agent provisioning, and decoupled versioning/release flow |
 | [docs-internal/ARCHITECTURE.md](docs-internal/ARCHITECTURE.md) | High-level architecture; may have drifted from current implementation in details, but the overall arch is correct |
 | [docs/rtt.md](docs/rtt.md)                                     | RTT implementation — this project's approach is a superset of the standard gdb-server model                       |
 
@@ -137,7 +138,7 @@ This debugger has a **push/subscription model for variable values** that is not 
 packages/
   mcu-debug/            # VS Code extension (TypeScript) — DAP server + UI
   mcu-debug-agent/                 # Rust binary — da_helper + proxy_helper subcommands
-  mcu-debug-proxy/      # Proxy-related extension packaging
+  mcu-debug-proxy/      # Pure-TS UI-side companion extension (caches & launches pushed agents)
   shared/               # Shared TypeScript types and protocol definitions
   shared/proxy-protocol # GENERATED files by ts_rs. DO NOT EDIT
   shared/serial-helper  # GENERATED files by ts_rs. DO NOT EDIT
@@ -146,7 +147,7 @@ packages/
 
 Some directories in the `packages/shared` dir. are generated files and the script `scripts/build-binaries.sh` contains the code to generate and prettify them
 
-The `mcu-debug-agent` binary is built into `packages/mcu-debug/bin/` (and mirrored to `packages/mcu-debug-proxy/bin/`); both are gitignored. It is also built locally via the `Build Helper` task.
+The `mcu-debug-agent` binary is built only into `packages/mcu-debug/bin/` (gitignored). `packages/mcu-debug-proxy` is pure TypeScript with no bundled binaries; in remote setups, `mcu-debug` pushes its matching platform binary on demand into `~/.mcu-debug/bin/agents/<version>/` on the Probe Host. It is also built locally via the `Build Helper` task.
 
 ## Building
 
@@ -166,8 +167,9 @@ The words mean the same thing in every package:
   extension.
 
 `vsce package` always runs `vscode:prepublish`, which deliberately does **not** build Rust — it
-builds `shared` and the production TS bundle, and fails via `scripts/check-release-bins.js` if a
-platform binary is missing. Building Rust there too is what used to compile every target twice.
+builds `shared` and the production TS bundle, and (for `packages/mcu-debug`) fails via
+`scripts/check-release-bins.js` if a platform binary is missing (`packages/mcu-debug-proxy` is pure
+TS and ships no binaries). Building Rust there too is what used to compile every target twice.
 Both extensions bundle `@mcu-debug/shared` from its compiled `lib/`, not `src/`, which is why
 prepublish builds `shared` first.
 
@@ -273,30 +275,31 @@ reason, and an AI agent matching on the documented `Reason - ` never matched.
   and JSON (not Markdown, where emoji are intentional), so these render boxed in the editor as you
   type. That is the check that fires early; there is no CI check for this.
 
-## Version bumps: one constant, never the manifests
+## Version bumps: `sync-versions.js` for main + Rust, independent for proxy
 
-**Do not edit the `version` field in any `package.json` or `Cargo.toml`.** Three files carry a
-version and they must agree — `packages/mcu-debug/package.json`,
-`packages/mcu-debug-proxy/package.json`, and `packages/mcu-debug-agent/Cargo.toml`. The two extensions ship
-as a matched pair and the release script refuses to publish if they differ.
+**Do not hand-edit `version` in `packages/mcu-debug/package.json` or `packages/mcu-debug-agent/Cargo.toml`.**
+Those two files must agree and are kept in lockstep by `VERSION` at the top of `scripts/sync-versions.js`.
 
-**Lockstep is doing real work, not bookkeeping.** It is what lets the wire types between the two
-extensions — and between them and `mcu-debug-agent` — have no compatibility story at all: matched versions
-mean both ends always agree, so no struct is versioned, no field is negotiated, and nothing has
-to stay readable by an older peer. Per-struct versioning and a compatibility matrix are the
-eventual answer, deliberately deferred until the protocol has settled; adopting them now would
-handcuff a design still in motion. So treat "just relax the version pinning" or "add a version
-field to the protocol" as **premature** unless asked — and where a cross-version read genuinely
-happens anyway (an outgoing Probe Agent answering mid-handover), keep it tolerant rather than
-building a policy around it.
+**`packages/mcu-debug-proxy/package.json` is versioned independently** and hand-edited directly only when
+the pure-TS proxy shim itself changes. `mcu-debug` checks the proxy against `MIN_PROXY_VERSION` (in
+`packages/mcu-debug/src/frontend/proxy-ext-policy.ts`) rather than exact version equality, and pushes its
+own matching `mcu-debug-agent` binary into `~/.mcu-debug/bin/agents/<version>/` on the Probe Host.
 
-The single source of truth is the `VERSION` constant at the top of `scripts/sync-versions.js`.
+**Lockstep between `mcu-debug` and `mcu-debug-agent` is still doing real work.** Because `mcu-debug`
+always brings its own matching `mcu-debug-agent` binary (locally, via SSH deploy, and via remote-to-UI
+push), both ends of the Funnel Protocol normally come from the exact same build. Where a cross-version
+read genuinely happens anyway — an outgoing Probe Agent answering mid-handover, or an older remote window
+reusing a newer daemon already running on the Probe Host — keep wire structs tolerant (`#[serde(default)]`)
+and use `FUNNEL_PROTOCOL_VERSION` (in `proxy_helper/singleton.rs`) to distinguish compatible minor skew
+from genuinely breaking wire changes.
 
-**How to apply:** edit that constant, then run `npm run version:sync` to propagate it. Verify with
-`node scripts/sync-versions.js --check`, which reports any file that drifted and exits non-zero —
-that is also what `npm run build` runs, so a hand-edited manifest surfaces as a build failure
-rather than a bad release. Version numbering itself (odd minor means pre-release) and the release
-flow are in [docs-internal/Publishing.md](docs-internal/Publishing.md).
+**How to apply:** for normal releases, edit `VERSION` in `scripts/sync-versions.js`, then run
+`npm run version:sync` to propagate it to `packages/mcu-debug/package.json` and
+`packages/mcu-debug-agent/Cargo.toml`. Verify with `node scripts/sync-versions.js --check`, which reports
+any file that drifted and exits non-zero — that is also what `npm run build` runs. Only bump
+`packages/mcu-debug-proxy/package.json` (and `MIN_PROXY_VERSION` if breaking) when the proxy extension
+itself changes. Version numbering itself (odd minor means pre-release) and the per-extension release flow
+are in [docs-internal/Publishing.md](docs-internal/Publishing.md).
 
 ## Types crossing the Rust/TS boundary: authored in Rust, generated to TS
 

@@ -11,12 +11,15 @@
  * would run, without running any of them.
  *
  * Ordering rules that matter (see docs-internal/Publishing.md):
- *  - mcu-debug-proxy publishes BEFORE mcu-debug. The main extension declares the proxy in
- *    extensionDependencies, and a dependency that does not yet exist in the marketplace
- *    makes the main extension uninstallable. Publishing the proxy first also keeps a first
- *    publish (the step most likely to trip Marketplace verification) off the main listing.
+ *  - mcu-debug and mcu-debug-proxy are versioned independently (mcu-debug-proxy is a pure-TS
+ *    UI shim and only ships when its own version changes). Only extensions whose version has
+ *    not yet been released are changelog-checked, published, tagged, and attached to GitHub.
+ *  - When both extensions are releasing together, mcu-debug-proxy publishes BEFORE mcu-debug
+ *    so the minimum required proxy version is live in the Marketplace first.
  *  - Marketplace publish happens BEFORE tagging, so a failed publish does not leave a tag
  *    and GitHub release pointing at a version that never shipped.
+ *  - Both `vsce publish` and `ovsx publish` pass `--skip-duplicate` so re-runs after partial
+ *    failures are resumable and never abort on an already-landed version.
  *  - We publish the exact VSIX files that `npm run package` produced and that get attached
  *    to the GitHub release, via `vsce publish --packagePath`. Letting vsce rebuild would
  *    ship bits nobody tested.
@@ -211,6 +214,76 @@ function readVersion(pkgRelPath) {
     return version;
 }
 
+/**
+ * Decide which actions are needed for one extension given its tag state:
+ *   - "new":              needs publish (if --publish), git tag, push, and GitHub release asset
+ *   - "at-head-unpushed": needs publish (if --publish), push, and GitHub release asset (tag already at HEAD)
+ *   - "released-at-head": needs publish only (if --publish); tag + GitHub release already done
+ *   - "released-earlier": unchanged since an earlier release — skip completely
+ */
+function planExtensionActions(tagState, doPublish) {
+    if (tagState === "released-earlier") {
+        return { changed: false, shouldPublish: false, shouldTag: false, shouldPushTag: false, shouldReleaseGh: false };
+    }
+    if (tagState === "released-at-head") {
+        return { changed: true, shouldPublish: doPublish, shouldTag: false, shouldPushTag: false, shouldReleaseGh: false };
+    }
+    if (tagState === "at-head-unpushed") {
+        return { changed: true, shouldPublish: doPublish, shouldTag: false, shouldPushTag: true, shouldReleaseGh: true };
+    }
+    return { changed: true, shouldPublish: doPublish, shouldTag: true, shouldPushTag: true, shouldReleaseGh: true };
+}
+
+function inspectTagState(tag, headCommit, precondition) {
+    const localTag = capture(`git tag -l ${tag}`) === tag;
+    let remoteTag = false;
+    let remoteCommit = "";
+    try {
+        const ls = capture(`git ls-remote --tags origin refs/tags/${tag} refs/tags/${tag}^{}`);
+        if (ls) {
+            remoteTag = true;
+            const lines = ls.split("\n").filter(Boolean);
+            const peeled = lines.find((l) => l.endsWith("^{}"));
+            remoteCommit = (peeled || lines[0]).split(/\s+/)[0];
+        }
+    } catch (e) {
+        precondition(`Failed to check remote tags for ${tag}: ${e.message}`);
+    }
+    if (localTag) {
+        const tagCommit = capture(`git rev-parse refs/tags/${tag}^{commit}`);
+        if (tagCommit === headCommit) {
+            return remoteTag ? "released-at-head" : "at-head-unpushed";
+        }
+        return "released-earlier";
+    }
+    if (remoteTag) {
+        return remoteCommit === headCommit ? "released-at-head" : "released-earlier";
+    }
+    return "new";
+}
+
+/**
+ * Before `mcu-debug-proxy` was decoupled with its own `proxy-v<version>` tags, both extensions
+ * shipped under the combined `v<version>` tag. Detect that so an unchanged legacy proxy version
+ * (e.g. 0.2.1) is recognized as already released rather than republished.
+ */
+function wasProxyReleasedUnderLegacyTag(proxyVersion, headCommit) {
+    const legacyTag = `v${proxyVersion}`;
+    if (capture(`git tag -l ${legacyTag}`) !== legacyTag) {
+        return false;
+    }
+    const tagCommit = capture(`git rev-parse refs/tags/${legacyTag}^{commit}`);
+    if (tagCommit === headCommit) {
+        return false;
+    }
+    try {
+        const pkgJson = JSON.parse(capture(`git show refs/tags/${legacyTag}:packages/mcu-debug-proxy/package.json`));
+        return pkgJson.version === proxyVersion;
+    } catch {
+        return false;
+    }
+}
+
 function main() {
     const opts = parseArgs();
 
@@ -240,8 +313,8 @@ function main() {
     const precondition = (msg) => (isDryRun ? warn(`${msg} (would abort a real run)`) : error(msg));
 
     // Build first, then check the tree is clean. That order is deliberate: `npm run build`
-    // runs version:sync, so building before the check catches un-committed version churn.
-    // The build writes generated files into the repo, so a dry run skips it.
+    // runs version:sync (keeping mcu-debug and mcu-debug-agent in lockstep), so building before
+    // the check catches un-committed version churn. A dry run skips it.
     log("Building (npm run build)...");
     if (isDryRun) {
         console.log("[dryrun] npm run build");
@@ -269,43 +342,78 @@ function main() {
         precondition(`Could not compare against origin/${currentBranch}: ${e.message}`);
     }
 
-    // Both extensions must ship as a matched pair; sync-versions.js should guarantee this.
-    const version = readVersion("packages/mcu-debug/package.json");
+    // mcu-debug and mcu-debug-proxy are versioned independently. Each extension is checked
+    // against its own release tag (`v<mainVersion>` and `proxy-v<proxyVersion>`) so unchanged
+    // extensions are never republished or asked for redundant changelog entries.
+    const mainVersion = readVersion("packages/mcu-debug/package.json");
     const proxyVersion = readVersion("packages/mcu-debug-proxy/package.json");
-    if (version !== proxyVersion) {
-        error(`Version mismatch: mcu-debug is ${version} but mcu-debug-proxy is ${proxyVersion}.\nRun 'npm run version:sync' and commit the result.`);
+    const mainTag = `v${mainVersion}`;
+    const proxyTag = `proxy-v${proxyVersion}`;
+    const mainPreRelease = isPreRelease(mainVersion);
+    const proxyPreRelease = isPreRelease(proxyVersion);
+    const headCommit = capture("git rev-parse HEAD");
+
+    const mainState = inspectTagState(mainTag, headCommit, precondition);
+    let proxyState = inspectTagState(proxyTag, headCommit, precondition);
+    if (proxyState === "new" && wasProxyReleasedUnderLegacyTag(proxyVersion, headCommit)) {
+        proxyState = "released-earlier";
     }
 
-    const tag = `v${version}`;
-    const preRelease = isPreRelease(version);
-    log(`Preparing release for version: ${version} (${tag}) — ${preRelease ? "PRE-RELEASE" : "STABLE"}`);
+    const mainPlan = planExtensionActions(mainState, opts.doPublish);
+    const proxyPlan = planExtensionActions(proxyState, opts.doPublish);
 
-    // The GitHub release body is assembled, not copied: this version's CHANGELOG section, a
-    // standing pointer to the full changelog at this tag, and then anything from an explicit
-    // notes file appended. The notes file adds to the release, it does not replace it -- that is
-    // where "this build is to test the fix for #42, please try X" goes.
-    const changelogPath = path.join(__dirname, "../packages/mcu-debug/CHANGELOG.md");
-    const section = extractChangelogSection(changelogPath, version);
-    if (!section) {
-        precondition(`packages/mcu-debug/CHANGELOG.md has no "## [v${version}]" section.`);
-    }
-    const proxyChangelog = path.join(__dirname, "../packages/mcu-debug-proxy/CHANGELOG.md");
-    if (!extractChangelogSection(proxyChangelog, version)) {
-        precondition(`packages/mcu-debug-proxy/CHANGELOG.md has no "## [v${version}]" section.`);
+    log(
+        `Release status:\n` +
+            `  - mcu-debug       ${mainVersion} (${mainTag}, ${mainPreRelease ? "PRE-RELEASE" : "STABLE"}): ${mainState}\n` +
+            `  - mcu-debug-proxy ${proxyVersion} (${proxyTag}, ${proxyPreRelease ? "PRE-RELEASE" : "STABLE"}): ${proxyState}`,
+    );
+
+    if (!mainPlan.changed && !proxyPlan.changed) {
+        precondition(`Nothing to release: mcu-debug ${mainVersion} (${mainTag}) and mcu-debug-proxy ${proxyVersion} (${proxyTag}) are both already released on earlier commits.`);
     }
 
-    const changelogUrl = `https://github.com/mcu-debug/mcu-debug/blob/${tag}/packages/mcu-debug/CHANGELOG.md`;
+    const anyGhRelease = mainPlan.shouldReleaseGh || proxyPlan.shouldReleaseGh;
+    const anyPublish = mainPlan.shouldPublish || proxyPlan.shouldPublish;
+    if (!anyGhRelease && !anyPublish) {
+        error(`Nothing to do: ${mainPlan.changed ? mainTag : proxyTag} is already released at HEAD and --publish was not given.`);
+    }
+
+    // Primary GitHub release tag: prefer `v<mainVersion>` whenever mcu-debug is releasing;
+    // fall back to `proxy-v<proxyVersion>` for a rare proxy-only release.
+    const ghReleaseTag = mainPlan.shouldReleaseGh ? mainTag : proxyTag;
+
+    const mainChangelogPath = path.join(__dirname, "../packages/mcu-debug/CHANGELOG.md");
+    const proxyChangelogPath = path.join(__dirname, "../packages/mcu-debug-proxy/CHANGELOG.md");
+    const mainSection = mainPlan.changed ? extractChangelogSection(mainChangelogPath, mainVersion) : null;
+    const proxySection = proxyPlan.changed ? extractChangelogSection(proxyChangelogPath, proxyVersion) : null;
+    if (mainPlan.changed && !mainSection) {
+        precondition(`packages/mcu-debug/CHANGELOG.md has no "## [v${mainVersion}]" section.`);
+    }
+    if (proxyPlan.changed && !proxySection) {
+        precondition(`packages/mcu-debug-proxy/CHANGELOG.md has no "## [v${proxyVersion}]" section.`);
+    }
+
+    const changelogRel = mainPlan.changed ? "packages/mcu-debug/CHANGELOG.md" : "packages/mcu-debug-proxy/CHANGELOG.md";
+    const changelogUrl = `https://github.com/mcu-debug/mcu-debug/blob/${ghReleaseTag}/${changelogRel}`;
     const bodyParts = [];
     const vsxAlso = opts.vsxAlso ? " and OpenVSX" : "";
-    bodyParts.push(
-        `This release is also available on the VSCode Marketplace${vsxAlso}.\n\n` +
-            "- https://marketplace.visualstudio.com/items?itemName=mcu-debug.mcu-debug\n" +
-            "- https://marketplace.visualstudio.com/items?itemName=mcu-debug.mcu-debug-proxy\n" +
-            "- https://open-vsx.org/extension/mcu-debug/mcu-debug\n" +
-            "- https://open-vsx.org/extension/mcu-debug/mcu-debug-proxy\n",
-    );
-    if (section) {
-        bodyParts.push(section);
+    const links = [];
+    if (mainPlan.changed) {
+        links.push("- https://marketplace.visualstudio.com/items?itemName=mcu-debug.mcu-debug");
+        links.push("- https://open-vsx.org/extension/mcu-debug/mcu-debug");
+    }
+    if (proxyPlan.changed) {
+        links.push("- https://marketplace.visualstudio.com/items?itemName=mcu-debug.mcu-debug-proxy");
+        links.push("- https://open-vsx.org/extension/mcu-debug/mcu-debug-proxy");
+    }
+    bodyParts.push(`This release is also available on the VSCode Marketplace${vsxAlso}.\n\n${links.join("\n")}\n`);
+    if (mainSection) {
+        bodyParts.push(mainSection);
+    }
+    if (proxySection && !mainSection) {
+        bodyParts.push(proxySection);
+    } else if (proxySection && mainSection) {
+        bodyParts.push(`### MCU-Debug Proxy Server (${proxyVersion})\n\n${proxySection}`);
     }
     if (notesPath) {
         bodyParts.push(fs.readFileSync(notesPath, "utf8").trim());
@@ -313,61 +421,42 @@ function main() {
     bodyParts.push(`---\n\nSee the full [CHANGELOG.md](${changelogUrl}) for this release.`);
     const body = bodyParts.filter(Boolean).join("\n\n");
 
-    notesPath = path.join(os.tmpdir(), `mcu-debug-release-notes-${version}.md`);
+    notesPath = path.join(os.tmpdir(), `mcu-debug-release-notes-${ghReleaseTag}.md`);
     fs.writeFileSync(notesPath, body + "\n");
     notesAreTemporary = true;
-    console.log(`\nGitHub release body for ${tag}:\n---\n${body}\n---`);
+    console.log(`\nGitHub release body for ${ghReleaseTag}:\n---\n${body}\n---`);
 
-    // Where the tag stands decides what is left to do -- all of it settled here, before anything is
-    // published, because every failure after the marketplace step strands a half-done release.
-    // The tag is always named by its full ref: a local *branch* named like the tag (a release-prep
-    // branch, as for v0.1.19) makes the bare name ambiguous.
-    const localTag = capture(`git tag -l ${tag}`) === tag;
-    let remoteTag = false;
-    try {
-        remoteTag = capture(`git ls-remote --tags origin refs/tags/${tag}`) !== "";
-    } catch (e) {
-        precondition(`Failed to check remote tags: ${e.message}`);
-    }
-    let tagAtHead = false;
-    if (localTag) {
-        const tagCommit = capture(`git rev-parse refs/tags/${tag}^{commit}`);
-        tagAtHead = tagCommit === capture("git rev-parse HEAD");
-        if (!tagAtHead) {
-            precondition(`Tag ${tag} already exists locally and points at ${tagCommit.slice(0, 8)}, not HEAD.`);
+    for (const t of [mainPlan.shouldPushTag ? mainTag : null, proxyPlan.shouldPushTag ? proxyTag : null].filter(Boolean)) {
+        if (capture(`git branch --list ${t}`) !== "") {
+            warn(`A local branch is also named ${t}. Consider renaming it, e.g. git branch -m ${t} ${t}-prep`);
         }
-    } else if (remoteTag) {
-        precondition(`Tag ${tag} already exists on the remote repository.`);
     }
 
-    // Tag on the remote and at HEAD: this commit was released to GitHub earlier (a `npm run release`
-    // test build) and we are now publishing that same build. Re-tagging and re-creating the GitHub
-    // release would fail, so skip both and go straight to publishing.
-    const alreadyReleased = remoteTag && tagAtHead;
-    if (alreadyReleased) {
-        log(`Tag ${tag} already exists and points at HEAD — this commit was released to GitHub already.`);
-        if (!opts.doPublish) {
-            error(`Nothing to do: ${tag} is already released and --publish was not given.`);
-        }
-        console.log("Skipping tag and GitHub release; will publish this existing release to the marketplace.");
-    } else if (tagAtHead) {
-        // Tagged here but never pushed: an earlier run failed after tagging (v0.1.19). Treating it as
-        // released skipped the push and the GitHub release, so a rerun could not finish the job.
-        log(`Tag ${tag} exists locally at HEAD but is not on the remote — an earlier run stopped after tagging.`);
-        console.log("Resuming: the tag will be pushed and the GitHub release created.");
+    const publishTargets = [];
+    const distDir = path.join(__dirname, "../dist");
+    const mainVsix = path.join(distDir, `mcu-debug-${mainVersion}.vsix`);
+    const proxyVsix = path.join(distDir, `mcu-debug-proxy-${proxyVersion}.vsix`);
+    // Proxy first whenever both are publishing. See ordering rules in header comment.
+    if (proxyPlan.shouldPublish) {
+        publishTargets.push({ name: "mcu-debug-proxy", version: proxyVersion, vsix: proxyVsix, preRelease: proxyPreRelease });
+    }
+    if (mainPlan.shouldPublish) {
+        publishTargets.push({ name: "mcu-debug", version: mainVersion, vsix: mainVsix, preRelease: mainPreRelease });
     }
 
-    if (capture(`git branch --list ${tag}`) !== "") {
-        // Harmless now that the tag is pushed by its full ref, but any other git command given the
-        // bare name is ambiguous -- which is how the v0.1.19 push failed.
-        warn(`A local branch is also named ${tag}. Consider renaming it, e.g. git branch -m ${tag} ${tag}-prep`);
+    const ghAssets = [];
+    if (mainPlan.shouldReleaseGh) {
+        ghAssets.push(mainVsix);
+    }
+    if (proxyPlan.shouldReleaseGh) {
+        ghAssets.push(proxyVsix);
     }
 
     // Token preflight happens before anything is published, so a missing PAT fails early
     // rather than after the proxy is already live and the main extension is not.
     let vscePat = "";
     let ovsxPat = "";
-    if (opts.doPublish) {
+    if (opts.doPublish && publishTargets.length > 0) {
         vscePat = process.env.VSCE_MD || "";
         if (!vscePat) {
             const msg = "Environment variable VSCE_MD not set. It must contain the VS Code Marketplace PAT.";
@@ -377,11 +466,11 @@ function main() {
                 error(msg);
             }
         }
-        if (opts.vsxAlso && preRelease && !opts.vsxForce) {
-            log("Note: skipping Open VSX — it has no pre-release channel.");
-            opts.vsxAlso = false;
+        const anyOvsxTarget = opts.vsxAlso && publishTargets.some((t) => !t.preRelease || opts.vsxForce);
+        if (opts.vsxAlso && !anyOvsxTarget) {
+            log("Note: skipping Open VSX — every target is a pre-release and Open VSX has no pre-release channel.");
         }
-        if (opts.vsxAlso) {
+        if (anyOvsxTarget) {
             ovsxPat = process.env.OPEN_VSX_PAT || "";
             if (!ovsxPat) {
                 const msg = "Environment variable OPEN_VSX_PAT not set, required by --vsx-also.";
@@ -398,56 +487,49 @@ function main() {
     // The `npm run build` above already built the prod Rust binaries from this same HEAD.
     runCmd(["npm", "run", "package"], { MCU_DEBUG_RUST_PREBUILT: "1" });
 
-    const distDir = path.join(__dirname, "../dist");
-    const mainVsix = path.join(distDir, `mcu-debug-${version}.vsix`);
-    const proxyVsix = path.join(distDir, `mcu-debug-proxy-${version}.vsix`);
-    if (!fs.existsSync(mainVsix) || !fs.existsSync(proxyVsix)) {
-        const msg = `Expected VSIX files were not found in: ${distDir}\n  - ${mainVsix}\n  - ${proxyVsix}`;
+    const requiredVsixs = Array.from(new Set([...publishTargets.map((t) => t.vsix), ...ghAssets]));
+    const missingVsixs = requiredVsixs.filter((f) => !fs.existsSync(f));
+    if (missingVsixs.length > 0) {
+        const msg = `Expected VSIX files were not found in: ${distDir}\n${missingVsixs.map((f) => `  - ${f}`).join("\n")}`;
         if (isDryRun) {
             warn(`${msg}\n(expected in a dry run, since packaging was skipped)`);
         } else {
             error(msg);
         }
-    } else {
-        console.log(`✓ Verified VSIX assets exist:\n  - ${mainVsix}\n  - ${proxyVsix}`);
+    } else if (requiredVsixs.length > 0) {
+        console.log(`✓ Verified VSIX assets exist:\n${requiredVsixs.map((f) => `  - ${f}`).join("\n")}`);
     }
 
     if (opts.doPublish) {
-        // Proxy first. See the ordering rules in this file's header comment.
-        for (const [name, vsix] of [
-            ["mcu-debug-proxy", proxyVsix],
-            ["mcu-debug", mainVsix],
-        ]) {
-            log(`Publishing ${name} to the VS Code Marketplace...`);
-            // --skip-duplicate makes this loop resumable. Publishing two extensions is not
-            // atomic: if the first succeeds and the second fails (a network timeout is enough),
-            // re-running would otherwise abort on "version already exists" for the first one and
-            // need manual surgery. With this, a re-run silently skips what already landed and
-            // publishes what did not.
-            const args = ["npx", "vsce", "publish", "--packagePath", vsix, "--skip-duplicate"];
-            if (preRelease) {
+        for (const target of publishTargets) {
+            log(`Publishing ${target.name} (${target.version}) to the VS Code Marketplace...`);
+            // --skip-duplicate makes publishing resumable and idempotent even if a prior run
+            // landed one extension before failing on the next.
+            const args = ["npx", "vsce", "publish", "--packagePath", target.vsix, "--skip-duplicate"];
+            if (target.preRelease) {
                 args.push("--pre-release");
             }
             runCmd(args, { VSCE_PAT: vscePat });
         }
 
         if (opts.vsxAlso) {
-            for (const [name, vsix] of [
-                ["mcu-debug-proxy", proxyVsix],
-                ["mcu-debug", mainVsix],
-            ]) {
-                log(`Publishing ${name} to Open VSX...`);
+            for (const target of publishTargets) {
+                if (target.preRelease && !opts.vsxForce) {
+                    log(`Skipping Open VSX for ${target.name} (${target.version}) — pre-release.`);
+                    continue;
+                }
+                log(`Publishing ${target.name} (${target.version}) to Open VSX...`);
                 // --skip-duplicate: resumable, like the Marketplace loop above. No --pre-release:
                 // pre-releases only reach this loop via --vsx-force, which publishes them as stable.
-                runCmd(["npx", "ovsx", "publish", vsix, "--skip-duplicate"], { OVSX_PAT: ovsxPat });
+                runCmd(["npx", "ovsx", "publish", target.vsix, "--skip-duplicate"], { OVSX_PAT: ovsxPat });
             }
         }
     } else {
         log("Skipping marketplace publish (no --publish given).");
     }
 
-    if (alreadyReleased) {
-        log(`[SUCCESS] Published ${tag}. Tag and GitHub release were already in place.`);
+    if (!anyGhRelease) {
+        log(`[SUCCESS] Published ${publishTargets.map((t) => `${t.name}@${t.version}`).join(", ")}. Tag(s) and GitHub release were already in place.`);
         if (notesAreTemporary && !isDryRun) {
             try {
                 fs.unlinkSync(notesPath);
@@ -458,16 +540,22 @@ function main() {
         return;
     }
 
-    if (!tagAtHead) {
-        log(`Creating git tag ${tag}...`);
-        runCmd(["git", "tag", "-a", tag, "-m", `Release ${tag}`]);
+    const tagsToCreateAndPush = [
+        { tag: mainTag, plan: mainPlan },
+        { tag: proxyTag, plan: proxyPlan },
+    ];
+    for (const { tag, plan } of tagsToCreateAndPush) {
+        if (plan.shouldTag) {
+            log(`Creating git tag ${tag}...`);
+            runCmd(["git", "tag", "-a", tag, "-m", `Release ${tag}`]);
+        }
+        if (plan.shouldPushTag) {
+            log(`Pushing tag ${tag} to origin...`);
+            // --no-verify: a tag push uploads no new code, so the pre-push hook's test run adds nothing,
+            // and failing here strands a release that is already on the marketplace (see v0.1.18).
+            runCmd(["git", "push", "--no-verify", "origin", `refs/tags/${tag}`]);
+        }
     }
-    log(`Pushing tag ${tag} to origin...`);
-    // --no-verify: a tag push uploads no new code, so the pre-push hook's test run adds nothing,
-    // and failing here strands a release that is already on the marketplace (see v0.1.18).
-    // The full ref, not the bare name: a release-prep *branch* named like the tag (v0.1.19) made
-    // `git push origin v0.1.19` ambiguous, and the push failed after the marketplace publish.
-    runCmd(["git", "push", "--no-verify", "origin", `refs/tags/${tag}`]);
 
     log("Checking for GitHub CLI (gh) tool...");
     let hasGh = false;
@@ -479,14 +567,8 @@ function main() {
     }
 
     if (hasGh) {
-        log(`Creating GitHub Release ${tag} using gh CLI...`);
-        // Deliberately NOT mirroring the marketplace pre-release flag here. GitHub's
-        // /releases/latest is defined as the newest *non*-prerelease release, and there is no
-        // "latest pre-release" endpoint. Marking these as pre-release would freeze Latest at the
-        // last unmarked release (v0.1.11) until an even-minor stable ships -- a stale answer that
-        // looks like a correct one. Every release we publish is the current build; flip the flag
-        // by hand on the release page for the occasional build that should not be.
-        const ghArgs = ["gh", "release", "create", tag, mainVsix, proxyVsix, "--title", tag, "--notes-file", notesPath];
+        log(`Creating GitHub Release ${ghReleaseTag} using gh CLI...`);
+        const ghArgs = ["gh", "release", "create", ghReleaseTag, ...ghAssets, "--title", ghReleaseTag, "--notes-file", notesPath];
         runCmd(ghArgs);
         if (notesAreTemporary && !isDryRun) {
             try {
@@ -495,19 +577,20 @@ function main() {
                 // Best effort; it lives in the temp dir.
             }
         }
-        log(`[SUCCESS] Release ${tag} complete.`);
+        log(`[SUCCESS] Release ${ghReleaseTag} complete.`);
     } else {
         console.log("\n======================================================================");
-        console.log(`[NOTICE] Git tag ${tag} has been pushed to origin successfully.`);
+        console.log(`[NOTICE] Git tag(s) pushed to origin successfully.`);
         console.log("However, the GitHub CLI (gh) tool was not found on your PATH.");
         console.log("To automatically create the GitHub release and upload the VSIX assets next time:");
         console.log("  1. Install GitHub CLI: brew install gh");
         console.log("  2. Authenticate:       gh auth login");
         console.log("\nFor this release, you can create it manually on GitHub's Web UI:");
-        console.log(`  https://github.com/mcu-debug/mcu-debug/releases/new?tag=${tag}`);
+        console.log(`  https://github.com/mcu-debug/mcu-debug/releases/new?tag=${ghReleaseTag}`);
         console.log("And upload the following files from your local ./dist directory:");
-        console.log(`  - dist/mcu-debug-${version}.vsix`);
-        console.log(`  - dist/mcu-debug-proxy-${version}.vsix`);
+        for (const asset of ghAssets) {
+            console.log(`  - ${path.relative(path.join(__dirname, ".."), asset)}`);
+        }
         console.log("======================================================================");
     }
 }
@@ -516,6 +599,6 @@ if (require.main === module) {
     main();
 }
 
-// Exported so the changelog matching can be exercised on its own. Requiring this file must
+// Exported so release helpers can be exercised on their own. Requiring this file must
 // never start a release, hence the guard above.
-module.exports = { extractChangelogSection, parseHeadingRange, compareVersions };
+module.exports = { extractChangelogSection, parseHeadingRange, compareVersions, planExtensionActions };

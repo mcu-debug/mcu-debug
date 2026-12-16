@@ -9,7 +9,6 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 RUST_DIR="$ROOT_DIR/packages/mcu-debug-agent"
 BINDIR="$ROOT_DIR/packages/mcu-debug/bin"
-PROXY_BINDIR="$ROOT_DIR/packages/mcu-debug-proxy/bin"
 BIN_NAME="mcu-debug-agent"
 
 mkdir -p "$BINDIR"
@@ -135,17 +134,6 @@ function stop_running_proxies() {
   fi
 }
 
-function sync_proxy_binaries() {
-  [[ -n "${PROXY_BINDIR:-}" && "$PROXY_BINDIR" != "/" ]] || {
-    echo "Refusing to clear PROXY_BINDIR='$PROXY_BINDIR'"
-    exit 1
-  }
-  mkdir -p "$PROXY_BINDIR"
-  find "$PROXY_BINDIR" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-  cp -R "$BINDIR"/. "$PROXY_BINDIR"/
-  echo "Synchronized helper binaries to: $PROXY_BINDIR"
-}
-
 if [[ "$mode" == "dev" ]]; then
   echo "Dev build: building for host platform (debug)"
   cd "$RUST_DIR"
@@ -193,7 +181,6 @@ if [[ "$mode" == "dev" ]]; then
 
   # Copy root binary
   copy_artifact "$dbg_path" "$BINDIR" "$BIN_NAME" || true
-  sync_proxy_binaries
 
   echo "Dev build complete. Main binary: $BINDIR/$BIN_NAME"
   exit 0
@@ -467,8 +454,6 @@ if [[ "$mode" == "prod" ]]; then
       exit 1
     fi
   done
-
-  sync_proxy_binaries
 
   echo "Production build done. Binaries under: $BINDIR"
   exit 0
