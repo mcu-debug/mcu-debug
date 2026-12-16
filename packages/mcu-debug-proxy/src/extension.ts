@@ -318,6 +318,76 @@ function resolveAgentBinary(agentRef?: ProxyAgentRef, allowFallbackWhenRefGiven:
     return agentCache.resolveAgentPath() ?? legacyBundledPath;
 }
 
+const MAIN_EXT_ID = "mcu-debug.mcu-debug";
+let legacyClientPromptOpen = false;
+
+async function openMainExtensionPage(): Promise<void> {
+    try {
+        await vscode.commands.executeCommand("extension.open", MAIN_EXT_ID);
+        trace("legacy-client.page-opened", { via: "extension.open" });
+    } catch (e) {
+        traceWarn("legacy-client.page-open-failed", { via: "extension.open", error: `${e}` });
+        try {
+            await vscode.commands.executeCommand("workbench.extensions.search", `@id:${MAIN_EXT_ID}`);
+            trace("legacy-client.page-opened", { via: "workbench.extensions.search" });
+        } catch (e2) {
+            traceWarn("legacy-client.page-open-failed", { via: "workbench.extensions.search", error: `${e2}` });
+        }
+    }
+}
+
+async function promptReloadAfterMainUpdate(reason: string, message: string): Promise<void> {
+    trace("legacy-client.reload-offered", { reason });
+    const choice = await vscode.window.showWarningMessage(message, "Reload Window");
+    trace("legacy-client.reload-choice", { reason, choice: choice ?? "dismissed" });
+    if (choice === "Reload Window") {
+        await vscode.commands.executeCommand("workbench.action.reloadWindow");
+    }
+}
+
+/**
+ * Surface an actionable prompt when an older remote `mcu-debug` (< 0.2.2) invokes
+ * `startProxyServer` without pushing an agent and no cached agent exists yet.
+ */
+async function notifyLegacyClientMissingAgent(): Promise<void> {
+    if (legacyClientPromptOpen) {
+        return;
+    }
+    legacyClientPromptOpen = true;
+    try {
+        const where = vscode.env.remoteName ? ` in this ${vscode.env.remoteName} window` : "";
+        const choice = await vscode.window.showErrorMessage(
+            `MCU-Debug Proxy Server (${extVersion}) no longer bundles its own Probe Agent binary — ` +
+                `MCU-Debug${where} must be version 0.2.2 or newer to supply it. Update MCU-Debug${where} and reload this window.`,
+            "Update MCU-Debug",
+            "Open Extension Page",
+        );
+        trace("legacy-client.prompt-choice", { choice: choice ?? "dismissed" });
+        if (choice === "Update MCU-Debug") {
+            const minor = parseInt(extVersion.split(".")[1] ?? "", 10);
+            const options = { installPreReleaseVersion: !Number.isNaN(minor) && minor % 2 === 1, enable: true };
+            trace("legacy-client.update-attempt", { id: MAIN_EXT_ID, preRelease: options.installPreReleaseVersion });
+            try {
+                await vscode.commands.executeCommand("workbench.extensions.installExtension", MAIN_EXT_ID, options);
+                trace("legacy-client.update-ok", { id: MAIN_EXT_ID });
+                await promptReloadAfterMainUpdate("legacy-client-updated", `MCU-Debug was updated. Reload this window to activate the new version.`);
+                return;
+            } catch (e) {
+                traceWarn("legacy-client.update-failed", { id: MAIN_EXT_ID, error: `${e}` });
+            }
+            await openMainExtensionPage();
+            await promptReloadAfterMainUpdate(
+                "legacy-client-manual",
+                `Could not update MCU-Debug automatically. In the Extensions view, click Refresh if no Update button is shown, update MCU-Debug, then reload this window.`,
+            );
+        } else if (choice === "Open Extension Page") {
+            await openMainExtensionPage();
+        }
+    } finally {
+        legacyClientPromptOpen = false;
+    }
+}
+
 // Launch (or reuse) the singleton proxy and read its discovery line. `mcu-debug-agent proxy`
 // self-daemonizes: the process we spawn is a short-lived foreground launcher that
 // re-spawns a detached daemon, forwards its discovery line to stdout, and exits.
@@ -326,9 +396,17 @@ function startProxyServerWrapper(proxyPolicy: ProxyLaunchPolicy, agentRef?: Prox
     return new Promise<ProxyLaunchResults>((resolve, reject) => {
         const agentPath = resolveAgentBinary(agentRef, false);
         if (!agentPath) {
-            const msg = agentRef?.version
-                ? `Agent binary for version ${agentRef.version} is not cached in ${agentCache.baseDir}`
-                : `No cached mcu-debug-agent binary found in ${agentCache.baseDir}. Provision an agent first.`;
+            if (!agentRef?.version) {
+                const where = vscode.env.remoteName ? ` in this ${vscode.env.remoteName} window` : "";
+                const msg =
+                    `MCU-Debug Proxy Server (${extVersion}) requires MCU-Debug >= 0.2.2 to supply the Probe Agent binary ` +
+                    `(none cached in ${agentCache.baseDir}). Update MCU-Debug${where} and reload this window.`;
+                traceWarn("startProxy.legacy-client-no-agent", { extVersion, cacheDir: agentCache.baseDir, remoteName: vscode.env.remoteName ?? "local" });
+                void notifyLegacyClientMissingAgent();
+                reject(new Error(msg));
+                return;
+            }
+            const msg = `Agent binary for version ${agentRef.version} is not cached in ${agentCache.baseDir}`;
             traceWarn("startProxy.no-agent", { agentRef, cacheDir: agentCache.baseDir });
             reject(new Error(msg));
             return;

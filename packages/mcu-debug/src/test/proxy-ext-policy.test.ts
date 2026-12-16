@@ -78,16 +78,18 @@ describe("compareVersions", () => {
 
 describe("isProxyVersionCompatible", () => {
     it("accepts equal or newer proxy versions and rejects older ones", () => {
-        assert.equal(isProxyVersionCompatible("0.2.0", "0.2.1"), false);
-        assert.equal(isProxyVersionCompatible("0.2.1", "0.2.1"), true);
-        assert.equal(isProxyVersionCompatible("0.2.9", "0.2.1"), true);
-        assert.equal(isProxyVersionCompatible("1.0.0", "0.2.1"), true);
+        assert.equal(isProxyVersionCompatible("0.2.0", "0.2.2"), false);
+        assert.equal(isProxyVersionCompatible("0.2.1", "0.2.2"), false);
+        assert.equal(isProxyVersionCompatible("0.2.2", "0.2.2"), true);
+        assert.equal(isProxyVersionCompatible("0.2.9", "0.2.2"), true);
+        assert.equal(isProxyVersionCompatible("1.0.0", "0.2.2"), true);
     });
 
     it("uses MIN_PROXY_VERSION by default and is tolerant of unparseable strings", () => {
         assert.equal(isProxyVersionCompatible(MIN_PROXY_VERSION), true);
         assert.equal(isProxyVersionCompatible("0.2.0"), false);
-        assert.equal(isProxyVersionCompatible("weird", "0.2.1"), true);
+        assert.equal(isProxyVersionCompatible("0.2.1"), false);
+        assert.equal(isProxyVersionCompatible("weird", "0.2.2"), true);
     });
 });
 

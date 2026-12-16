@@ -76,16 +76,16 @@ SSH.
 
 Full guide: [Remote Debugging](https://mcu-debug.github.io/mcu-debug/docs/remote).
 
-## Commands
+## Diagnostics
 
-Normally you never invoke these — the main extension starts what it needs when a debug session
-begins. They exist for diagnostics and for setups that need a proxy running ahead of time.
+This extension does not register any user-facing Command Palette entries — MCU-Debug drives it
+automatically when a remote debug session starts. To inspect the proxy or running Probe Agent, use
+the diagnostic commands provided by **MCU-Debug**:
 
-| Command                        | Purpose                                            |
-| ------------------------------ | -------------------------------------------------- |
-| `Start MCU Debug Proxy Server` | Start the proxy manually on this machine           |
-| `Start Reverse Tunnel`         | Establish the tunnel back to the workspace machine |
-| `Get Remote SSH Host`          | Report the SSH host VS Code is connected to        |
+| Command                                      | Purpose                                                                |
+| -------------------------------------------- | ---------------------------------------------------------------------- |
+| `MCU-Debug Developer: Check Proxy Extension` | Verify that this companion extension is reachable and check its version |
+| `MCU-Debug Developer: Show Probe Agent Status` | Show running Probe Agent instances, active sessions, and log paths     |
 
 ## Status
 

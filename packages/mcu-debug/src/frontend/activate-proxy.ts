@@ -117,20 +117,25 @@ async function pingProxy(): Promise<PingResult | undefined> {
     }
 }
 
-/** Open the proxy's page in the Extensions view so the user can install it themselves. */
-async function showProxyExtensionPage(): Promise<void> {
+/** Open an extension's page in the Extensions view so the user can install or update it manually. */
+async function showExtensionPage(extId: string): Promise<void> {
     try {
-        await vscode.commands.executeCommand("extension.open", PROXY_EXT_ID);
-        trace("page.opened", { via: "extension.open" });
+        await vscode.commands.executeCommand("extension.open", extId);
+        trace("page.opened", { id: extId, via: "extension.open" });
     } catch (e) {
-        trace("page.open-failed", { via: "extension.open", error: `${e}` });
+        trace("page.open-failed", { id: extId, via: "extension.open", error: `${e}` });
         try {
-            await vscode.commands.executeCommand("workbench.extensions.search", `@id:${PROXY_EXT_ID}`);
-            trace("page.opened", { via: "workbench.extensions.search" });
+            await vscode.commands.executeCommand("workbench.extensions.search", `@id:${extId}`);
+            trace("page.opened", { id: extId, via: "workbench.extensions.search" });
         } catch (e2) {
-            trace("page.open-failed", { via: "workbench.extensions.search", error: `${e2}` });
+            trace("page.open-failed", { id: extId, via: "workbench.extensions.search", error: `${e2}` });
         }
     }
+}
+
+/** Open the proxy's page in the Extensions view so the user can install it themselves. */
+async function showProxyExtensionPage(): Promise<void> {
+    await showExtensionPage(PROXY_EXT_ID);
 }
 
 /**
@@ -289,6 +294,29 @@ async function offerReload(reason: string, message: string): Promise<void> {
     if (choice === "Reload Window") {
         await vscode.commands.executeCommand("workbench.action.reloadWindow");
     }
+}
+
+/**
+ * Attempt to update MCU-Debug itself in this extension host (remote or local).
+ *
+ * Opening the extension page alone (`extension.open`) frequently shows no "Update" button
+ * in a remote window until VS Code refreshes Marketplace metadata. Calling
+ * `workbench.extensions.installExtension` directly asks VS Code to fetch and install the
+ * latest version, after which a window reload activates it.
+ */
+async function tryUpdateMainExtension(ourVersion: string): Promise<void> {
+    const options = { installPreReleaseVersion: isPreReleaseVersion(ourVersion), enable: true };
+    trace("update-main.attempt", { id: OUR_EXT_ID, ourVersion, preRelease: options.installPreReleaseVersion });
+    try {
+        await vscode.commands.executeCommand("workbench.extensions.installExtension", OUR_EXT_ID, options);
+        trace("update-main.command-ok", { id: OUR_EXT_ID });
+        await offerReload("main-updated-needs-reload", `MCU-Debug was updated. Reload this window to activate the new version.`);
+        return;
+    } catch (e) {
+        trace("update-main.command-failed", { id: OUR_EXT_ID, error: `${e}` });
+    }
+    await showExtensionPage(OUR_EXT_ID);
+    await offerReload("main-update-manual", `Could not update MCU-Debug automatically. In the Extensions view, click Refresh if no Update button is shown, update MCU-Debug, then reload this window.`);
 }
 
 /** Warn when the installed `mcu-debug-proxy` is older than `MIN_PROXY_VERSION`. */
@@ -466,17 +494,18 @@ export async function handleDaemonCompatibility(result: ProxyLaunchResults, vers
             ourVersion: version,
             ourProtocol: FUNNEL_PROTOCOL_VERSION,
         });
+        const updateMsg = "Update MCU-Debug";
+        const openMsg = "Open Extension Page";
         const choice = await vscode.window.showErrorMessage(
             `MCU-Debug ${version}${where} is incompatible with the running Probe Agent ${result.version} (protocol v${result.protocolVersion} vs v${FUNNEL_PROTOCOL_VERSION}). ` +
-                `Update MCU-Debug${where}, or run 'mcu-debug-agent proxy --shutdown --all' on the Probe Host once other sessions finish.`,
-            "Update MCU-Debug",
+                `Update MCU-Debug${where} and reload this window, or run 'mcu-debug-agent proxy --shutdown --all' on the Probe Host once other sessions finish.`,
+            updateMsg,
+            openMsg,
         );
-        if (choice === "Update MCU-Debug") {
-            try {
-                await vscode.commands.executeCommand("extension.open", OUR_EXT_ID);
-            } catch (e) {
-                trace("daemon.open-failed", { error: `${e}` });
-            }
+        if (choice === updateMsg) {
+            await tryUpdateMainExtension(version);
+        } else if (choice === openMsg) {
+            await showExtensionPage(OUR_EXT_ID);
         }
         return false;
     }
@@ -494,14 +523,13 @@ export async function handleDaemonCompatibility(result: ProxyLaunchResults, vers
                 `The Probe Agent running on your local machine is ${result.version}, while MCU-Debug${where} is ${version}. ` +
                     `They are protocol-compatible, but updating MCU-Debug${where} is recommended.`,
                 "Update MCU-Debug",
+                "Open Extension Page",
             )
             .then(async (choice) => {
                 if (choice === "Update MCU-Debug") {
-                    try {
-                        await vscode.commands.executeCommand("extension.open", OUR_EXT_ID);
-                    } catch (e) {
-                        trace("daemon.open-failed", { error: `${e}` });
-                    }
+                    await tryUpdateMainExtension(version);
+                } else if (choice === "Open Extension Page") {
+                    await showExtensionPage(OUR_EXT_ID);
                 }
             });
     }

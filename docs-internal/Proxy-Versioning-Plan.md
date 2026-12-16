@@ -35,8 +35,8 @@ In practice, this creates a recurring failure mode whenever a new release ships:
 - **`mcu-debug-proxy` becomes pure TypeScript** (~100 KB VSIX, no `bin/` folder, no Rust build step, no `check-release-bins.js`).
 - **`mcu-debug-proxy` is versioned independently** (hand-edited in `packages/mcu-debug-proxy/package.json`, decoupled from `scripts/sync-versions.js`).
   - `scripts/sync-versions.js` continues keeping `packages/mcu-debug/package.json` and `packages/mcu-debug-agent/Cargo.toml` in lockstep.
-  - For the initial release of this change, both `mcu-debug` and `mcu-debug-proxy` ship at the **same `0.2.x` version** (`0.2.1` — already an even minor for stable channel, strictly higher than the last shipped `v0.2.0`, and without making the proxy look artificially ahead of the main extension). After that, `mcu-debug` + `mcu-debug-agent` advance on every release while `mcu-debug-proxy` stays at `0.2.1` until its small UI shim actually changes.
-  - `mcu-debug` enforces `compareVersions(proxyVersion, MIN_PROXY_VERSION) >= 0` (`MIN_PROXY_VERSION = "0.2.1"`) instead of exact version equality. `MIN_PROXY_VERSION` only bumps in the rare event the small VS Code command contract between `mcu-debug` and `mcu-debug-proxy` changes incompatibly.
+  - For the initial release of this change, both `mcu-debug` and `mcu-debug-proxy` ship at the **same `0.2.x` version** (`0.2.2` — already an even minor for stable channel, strictly higher than `0.2.1`, and without making the proxy look artificially ahead of the main extension). After that, `mcu-debug` + `mcu-debug-agent` advance on every release while `mcu-debug-proxy` stays at `0.2.2` until its small UI shim actually changes.
+  - `mcu-debug` enforces `compareVersions(proxyVersion, MIN_PROXY_VERSION) >= 0` (`MIN_PROXY_VERSION = "0.2.2"`) instead of exact version equality. `MIN_PROXY_VERSION` only bumps in the rare event the small VS Code command contract between `mcu-debug` and `mcu-debug-proxy` changes incompatibly.
 
 ### 2.2 Storage Layout & Hash Strategy on the Probe Host
 
@@ -67,7 +67,7 @@ Pushed binaries live in a visible, user-inspectable location on the Probe Host:
 
 - Same shutdown-and-restart mechanism as today when developing locally.
 - If the local binary bytes have not changed, SHA-256 matches immediately -> 0 ms cache hit, no transfer, existing daemon reused.
-- If rebuilt on the same version (`0.2.1`), SHA-256 differs -> binary is pushed and atomically renamed into `~/.mcu-debug/bin/agents/0.2.1/mcu-debug-agent[.exe]`.
+- If rebuilt on the same version (`0.2.2`), SHA-256 differs -> binary is pushed and atomically renamed into `~/.mcu-debug/bin/agents/0.2.2/mcu-debug-agent[.exe]`.
   - On Windows, a running `.exe` locks rename-over (`EBUSY`/`EPERM`): on same-version replacement, the proxy drains/shuts down the running dev instance first and retries the rename. (Normal version bumps land in a brand-new `<version>` directory and never hit a Windows file lock.)
 
 ### 2.4 Mixed-Version Coexistence & `protocol_version`
@@ -239,7 +239,7 @@ Audit and update **both internal and external** documentation so nothing still d
 
 - [x] **Rust tests & lint:** `npm run test:rust` (477/477), `npm run lint:rust` (0 warnings), `npm run fmt:rust:check` (0 diffs).
 - [x] **TS unit tests & type-check:** `npm run check:shared-package`, `npm test` (`mcu-debug`: 199/199, `mcu-debug-proxy`: 6/6), `npm run fmt:ts:check`.
-- [x] **VSIX inspection:** Confirmed `dist/mcu-debug-proxy-0.2.1.vsix` is **58 KB** (9 files, zero `bin/` entries) and `dist/mcu-debug-0.2.1.vsix` (12 MB) contains all 5 targets (`win32-x64`, `linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`).
+- [x] **VSIX inspection:** Confirmed pure-TS `mcu-debug-proxy` VSIX is **58 KB** (9 files, zero `bin/` entries) and `mcu-debug` VSIX (12 MB) contains all 5 targets (`win32-x64`, `linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`).
 - [x] **Real-binary upload smoke test:** Gzipped `darwin-arm64` release binary (4.28 MiB -> 2.02 MiB, 5 chunks) uploaded through `AgentCache`, verified SHA-256, `chmod +x`, executed `--version` and `proxy --status` cleanly.
 - [x] **Local (non-remote) launch:** Verified `mcu-debug-proxy` is untouched and local debugging works unchanged.
 - [x] **Release dry-run:** `node scripts/prepare-release.js --publish --vsx-also --dryrun` and `planExtensionActions` assertions verified proxy-first ordering, `--skip-duplicate` on `vsce`/`ovsx`, and independent `v<main>` / `proxy-v<proxy>` tags.
