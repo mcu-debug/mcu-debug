@@ -622,7 +622,7 @@ export class McuDebugConfigurationProviderBase {
         // if (config.qemupath && !config.serverpath) { config.serverpath = config.qemupath; }
 
         if (!config.cpu) {
-            config.cpu = "mcu-m3";
+            config.cpu = "cortex-m3";
         }
         if (!config.machine) {
             config.machine = "lm3s6965evb";

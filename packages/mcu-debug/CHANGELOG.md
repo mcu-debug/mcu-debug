@@ -11,6 +11,7 @@
 - **Added**: Interactive prompt when starting a debug session in a remote workspace without `hostConfig` in `launch.json` (offering **Try Host Probe**, **Run on Remote** with workspace suppression after 3 runs, and a direct link to remote setup docs), plus a non-blocking warning in CLI mode.
 - **Fixed (WSL)**: Removed an older WSL `cmd.exe` shortcut in extension mode so VS Code in WSL always routes through `mcu-debug-proxy` and uses the provisioned Probe Agent (preserving the standalone CLI WSL path), and increased the initial proxy launch timeout to 30 s for first-time binary transfers.
 - **Fixed**: Restored SWO startup callbacks (`serverLaunchStarted` / `serverLaunchCompleted`) and `ports-done` signaling for `servertype: "external"` (and `bmp`).
+- **Fixed**: QEMU default CPU (`"cortex-m3"`), Windows executable fallback (`qemu-system-arm.exe`), and explicit `127.0.0.1` GDB bind (`-gdb tcp:127.0.0.1:<port>`) so QEMU connects reliably via the Probe Agent without IPv6/firewall mismatches.
 - **Fixed**: `da_helper::disasm_worker` test now creates its output directory before writing so fresh clones and git worktrees pass `npm run test:rust`.
 - **Docs**: Added *Under the Hood: Session Lifecycle & Command Hooks*, Windows Firewall notes for local & remote sessions, and an experimental/unsupported notice for `servertype: "bmp"`.
 

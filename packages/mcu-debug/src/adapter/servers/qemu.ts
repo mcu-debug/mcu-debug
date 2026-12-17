@@ -54,12 +54,13 @@ export class QEMUServerController extends EventEmitter implements GDBServerContr
         if (this.args.serverpath) {
             return this.args.serverpath;
         }
-        for (const name of EXECUTABLE_NAMES) {
+        const defaultName = os.platform() === "win32" ? "qemu-system-arm.exe" : "qemu-system-arm";
+        for (const name of [defaultName, ...EXECUTABLE_NAMES]) {
             if (commandExists(name)) {
                 return name;
             }
         }
-        return "qemu-system-arm";
+        return defaultName;
     }
 
     public allocateRTTPorts(): Promise<void> {
@@ -78,7 +79,7 @@ export class QEMUServerController extends EventEmitter implements GDBServerContr
             "-semihosting-config",
             "enable=on,target=native",
             "-gdb",
-            "tcp::" + gdbport.toString(),
+            "tcp:127.0.0.1:" + gdbport.toString(),
             "-S",
             "-kernel",
             this.args.executable,
