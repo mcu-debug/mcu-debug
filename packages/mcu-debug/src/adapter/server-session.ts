@@ -2,35 +2,13 @@ import { EventEmitter } from "events";
 import { terminateProcessTree } from "../common/process-tree";
 import * as child_process from "child_process";
 import * as net from "net";
-import { JLinkServerController } from "./servers/jlink";
-import { OpenOCDServerController } from "./servers/openocd";
-import { STUtilServerController } from "./servers/stutil";
-import { STLinkServerController } from "./servers/stlink";
-import { PyOCDServerController } from "./servers/pyocd";
-import { BMPServerController } from "./servers/bmp";
-import { PEServerController } from "./servers/pemicro";
-import { QEMUServerController } from "./servers/qemu";
-import { ExternalServerController } from "./servers/external";
+import { createServerController } from "./servers/factory";
 import { GDBDebugSession } from "./gdb-session";
-import { createPortName, GDBServerController, GenericCustomEvent, quoteShellCmdLine, TcpPortDef, TcpPortDefMap } from "./servers/common";
+import { ConfigurationArguments, createPortName, GDBServerController, GenericCustomEvent, quoteShellCmdLine, TcpPortDef, TcpPortDefMap } from "./servers/common";
 import { GdbEventNames, Stderr } from "./gdb-mi/mi-types";
 import { DefaultPortBase, TcpPortScanner, FilterLineDupsMultiple } from "@mcu-debug/shared";
 import { AnsiHelpers } from "../common/ansi-helpers";
 import { ProxyClient } from "./proxy-client";
-import { ProbeRsServerController } from "./servers/probe-rs";
-
-const SERVER_TYPE_MAP: { [key: string]: any } = {
-    jlink: JLinkServerController,
-    openocd: OpenOCDServerController,
-    stutil: STUtilServerController,
-    stlink: STLinkServerController,
-    pyocd: PyOCDServerController,
-    pe: PEServerController,
-    bmp: BMPServerController,
-    qemu: QEMUServerController,
-    "probe-rs": ProbeRsServerController,
-    external: ExternalServerController,
-};
 
 // The proxy connection belonging to the most recent session in this process, until that
 // session cleans it up.
@@ -106,13 +84,7 @@ export class GDBServerSession extends EventEmitter {
 
     constructor(private session: GDBDebugSession) {
         super();
-        const serverType = session.args.servertype || "openocd";
-        const ServerControllerClass = SERVER_TYPE_MAP[serverType.toLowerCase()];
-        if (!ServerControllerClass) {
-            throw new Error(`Unsupported server type: ${serverType}`);
-        }
-        this.serverController = new ServerControllerClass();
-        this.serverController.setArguments(session.args);
+        this.serverController = createServerController(this.session.args);
     }
 
     private async connectConsole(port: number): Promise<void> {

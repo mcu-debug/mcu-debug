@@ -384,3 +384,13 @@ them.
 It reports broken links and anchors, which is the only automated check on these files. Note that
 `apps/docs/docs/tracing/swo.md` has a pre-existing broken `#graphing` anchor — that one is not
 yours.
+
+## VS Code dialog choices: use `const` strings, never duplicated literals
+
+When calling `vscode.window.showInformationMessage` / `showWarningMessage` / `showErrorMessage`
+(or `showQuickPick`) with action buttons, define each button label once as a `const` and reuse it
+in the call, the `choice === ...` comparisons, and any dialog body text that names the button.
+
+**Why:** comparing against a repeated naked string literal fails silently if one copy is edited
+or misspelled (clicking the button falls through as if dismissed). Named constants eliminate that
+drift at compile time.

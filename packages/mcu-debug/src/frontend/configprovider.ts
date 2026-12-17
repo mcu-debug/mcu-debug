@@ -1,10 +1,16 @@
 import * as vscode from "vscode";
 import { ConfigurationArguments } from "../adapter/servers/common";
+import { createServerController } from "../adapter/servers/factory";
 import { McuDebugConfigurationProviderBase } from "../common/config-provider";
 import { VscodeAdapter } from "./vscode-adapter";
 import { ensureProxyForLaunch, needsProxyExtension } from "./activate-proxy";
 import { SerialPortManager } from "../common/serial-manager";
 import { logger } from "../common/logger";
+
+const REMOTE_DOCS_URL = "https://mcu-debug.github.io/mcu-debug/docs/remote#configuring-the-gdb-server-for-remote";
+const SKIP_REMOTE_HOST_PROMPT_SERVERS = new Set(["external", "qemu", "bmp"]);
+const RUN_ON_REMOTE_COUNT_KEY = "mcu-debug.remoteHostConfig.runOnRemoteCount";
+const RUN_ON_REMOTE_SUPPRESS_THRESHOLD = 3;
 
 export class McuDebugConfigurationProvider implements vscode.DebugConfigurationProvider {
     private readonly base: McuDebugConfigurationProviderBase;
@@ -36,6 +42,16 @@ export class McuDebugConfigurationProvider implements vscode.DebugConfigurationP
         config: vscode.DebugConfiguration,
         _token?: vscode.CancellationToken,
     ): Promise<vscode.DebugConfiguration | undefined> {
+        if (vscode.env.remoteName !== undefined && config.hostConfig === undefined) {
+            const action = await this.promptForMissingRemoteHostConfig(vscode.env.remoteName, config);
+            if (action === "cancel") {
+                return undefined;
+            }
+            if (action === "try-host") {
+                config.hostConfig = true;
+            }
+        }
+
         // Only the remote-probe modes route through the proxy extension, and only a remote
         // window needs it -- a local window starts its own probe agent. Cancel the launch if it
         // is needed and unavailable: the user has been told why and offered the install.
@@ -47,6 +63,81 @@ export class McuDebugConfigurationProvider implements vscode.DebugConfigurationP
             this.openSerialPorts(resolved as ConfigurationArguments);
         }
         return resolved as vscode.DebugConfiguration | undefined;
+    }
+
+    /**
+     * When running in a remote workspace (WSL, Dev Container, Remote-SSH) and `hostConfig` is
+     * omitted from `launch.json`, ask whether the debug probe is attached to the local host or
+     * directly to the remote machine.
+     *
+     * Skipped for server types that do not launch a host gdb-server (`external`, `qemu`, `bmp`),
+     * and suppressed for this workspace after the user chooses "Run on Remote" three times.
+     */
+    private async promptForMissingRemoteHostConfig(remoteName: string, config: vscode.DebugConfiguration): Promise<"try-host" | "run-remote" | "cancel"> {
+        const serverType = typeof config.servertype === "string" ? config.servertype.toLowerCase() : "";
+        if (SKIP_REMOTE_HOST_PROMPT_SERVERS.has(serverType)) {
+            return "run-remote";
+        }
+
+        const runOnRemoteCount = this.context.workspaceState.get<number>(RUN_ON_REMOTE_COUNT_KEY, 0);
+        if (runOnRemoteCount >= RUN_ON_REMOTE_SUPPRESS_THRESHOLD) {
+            return "run-remote";
+        }
+
+        let serverExe = "";
+        try {
+            serverExe = createServerController(config as unknown as ConfigurationArguments).serverExecutable();
+        } catch {
+            serverExe = typeof config.serverpath === "string" ? config.serverpath : "";
+        }
+
+        const hasPathSep = serverExe.includes("/") || serverExe.includes("\\");
+        const serverPrereq = serverExe
+            ? hasPathSep
+                ? `gdb-server path that will be launched on your local host:\n  ${serverExe}\nMake sure this path is valid on your local host (not just inside ${remoteName}).`
+                : `gdb-server executable that will be launched on your local host:\n  ${serverExe}\nMake sure "${serverExe}" is on your local host's PATH, or set a host-valid "serverpath" in launch.json.`
+            : `Make sure the gdb-server for "${config.servertype}" is installed on your local host (on PATH or via "serverpath").`;
+
+        const BTN_TRY_HOST_PROBE = "Try Host Probe";
+        const BTN_RUN_ON_REMOTE = "Run on Remote";
+        const BTN_LEARN_REMOTE = "Learn About Remote Debugging";
+
+        const detail = [
+            `This workspace is running remotely (${remoteName}), and your debug configuration does not set "hostConfig".`,
+            "",
+            `• Probe plugged into your local machine (host): choose "${BTN_TRY_HOST_PROBE}" for this run. To make it permanent, add "hostConfig": true to your launch.json.`,
+            `• Probe attached directly to the remote machine (e.g., usbipd or remote USB): choose "${BTN_RUN_ON_REMOTE}", or add "hostConfig": false to skip this prompt.`,
+            "",
+            serverPrereq,
+        ].join("\n");
+
+        while (true) {
+            const choice = await vscode.window.showInformationMessage(
+                `Remote workspace (${remoteName}) without "hostConfig"`,
+                { modal: true, detail },
+                BTN_TRY_HOST_PROBE,
+                BTN_RUN_ON_REMOTE,
+                BTN_LEARN_REMOTE,
+            );
+            if (choice === BTN_LEARN_REMOTE) {
+                await vscode.env.openExternal(vscode.Uri.parse(REMOTE_DOCS_URL));
+                continue;
+            }
+            if (choice === BTN_TRY_HOST_PROBE) {
+                return "try-host";
+            }
+            if (choice === BTN_RUN_ON_REMOTE) {
+                const nextCount = runOnRemoteCount + 1;
+                await this.context.workspaceState.update(RUN_ON_REMOTE_COUNT_KEY, nextCount);
+                if (nextCount >= RUN_ON_REMOTE_SUPPRESS_THRESHOLD) {
+                    void vscode.window.showInformationMessage(
+                        `MCU-Debug will stop asking about "hostConfig" in this workspace. Add "hostConfig": true to launch.json anytime to debug via a host-attached probe.`,
+                    );
+                }
+                return "run-remote";
+            }
+            return "cancel";
+        }
     }
 
     /**

@@ -334,6 +334,16 @@ export class McuDebugConfigurationProviderBase {
 
     public async resolveDebugConfigurationWithSubstitutedVariables(folderPath: string | undefined, config: ConfigOptions): Promise<ConfigOptions | undefined> {
         const remoteName = this.hostAdapter.getRemoteName();
+        if (this.isCli && remoteName && config.hostConfig === undefined) {
+            const serverType = typeof config.servertype === "string" ? config.servertype.toLowerCase() : "";
+            if (serverType !== "external" && serverType !== "qemu" && serverType !== "bmp") {
+                this.hostAdapter.showWarning(
+                    `Remote environment (${remoteName}) detected without "hostConfig" in launch.json. ` +
+                        `Add "hostConfig": true if your debug probe is attached to your local host (or "hostConfig": false to silence this notice). ` +
+                        `See https://mcu-debug.github.io/mcu-debug/docs/remote#configuring-the-gdb-server-for-remote`,
+                );
+            }
+        }
         if (!remoteName) {
             // This not a remote session. If no hostConfig is specified, we default to local.
             let hc = config.hostConfig as HostConfig | undefined | null | boolean;
