@@ -730,6 +730,15 @@ impl ControlResponse {
         }
     }
 
+    pub fn error_with_data(seq: u64, message: String, data: ControlResponseData) -> Self {
+        Self {
+            seq,
+            success: false,
+            message: Some(message),
+            data: Some(data),
+        }
+    }
+
     pub fn send(&self, writer: &super::FrameWriter) -> io::Result<()> {
         eprintln!("Sending response: {:?}", self);
         let response_bytes = serde_json::to_vec(self)?;

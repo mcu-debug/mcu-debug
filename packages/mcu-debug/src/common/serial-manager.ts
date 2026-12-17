@@ -126,8 +126,18 @@ function resolvedPath(info: OpenPortEntry): string | undefined {
     return (info as SerialOpenInfo).path || (info as SerialPortInfo).params?.path || undefined;
 }
 
-/** Human-readable description of a port selector for log messages. */
-function portSel(p: SerialParams): string {
+/** Error rejected by a proxy control response, preserving any structured response data (e.g. resolved serial path). */
+class ProxyCommandError extends Error {
+    constructor(
+        message: string,
+        public readonly data?: any,
+    ) {
+        super(message);
+    }
+}
+
+/** Human-readable description of a port selector for log messages and error tab labels. */
+export function portSel(p: SerialParams): string {
     if (p.path) {
         return p.path;
     }
@@ -514,7 +524,7 @@ export class ProxyConnection {
                 if (msg.success) {
                     resolve(msg.data);
                 } else {
-                    reject(new Error(msg.message || "Unknown error from proxy"));
+                    reject(new ProxyCommandError(msg.message || "Unknown error from proxy", msg.data));
                 }
             } else {
                 this.logError(`Received response with unknown seq: ${msg.seq}`);
@@ -957,7 +967,9 @@ export class SerialPortManager implements ProxyConnectionDelegate {
         if (!resolvedHostConfig || !resolvedHostConfig.pvtProxyPort || resolvedHostConfig.pvtProxyPort <= 0) {
             const msg = `Failed to resolve proxy configuration for serial ports. Serial ports will not be available.`;
             this.logError(msg);
-            getHostAdapter().showError(msg);
+            for (const portConfig of args.serialConfig.ports) {
+                getHostAdapter().showSerialPortError?.(portConfig.path || portSel(portConfig), portConfig, msg);
+            }
             return;
         }
         const conn = this.getOrCreateConnection(resolvedHostConfig);
@@ -965,7 +977,9 @@ export class SerialPortManager implements ProxyConnectionDelegate {
         if (!initDone) {
             const msg = `Failed to connect to proxy for serial ports. Serial ports will not be available.`;
             this.logError(msg);
-            getHostAdapter().showError(msg);
+            for (const portConfig of args.serialConfig.ports) {
+                getHostAdapter().showSerialPortError?.(portConfig.path || portSel(portConfig), portConfig, msg);
+            }
             return;
         }
         const serialConfig = args.serialConfig;
@@ -976,7 +990,7 @@ export class SerialPortManager implements ProxyConnectionDelegate {
                     const sel = portSel(portConfig);
                     const msg = `Failed to open serial port '${sel}': empty response from proxy`;
                     this.logError(msg);
-                    getHostAdapter().showError(msg);
+                    getHostAdapter().showSerialPortError?.(portConfig.path || sel, portConfig, msg);
                     continue;
                 }
                 const pInfoStr = JSON.stringify(pInfo);
@@ -985,10 +999,13 @@ export class SerialPortManager implements ProxyConnectionDelegate {
                 await this.createOrUpdateViewWithSerialInfo(conn, pInfo, portConfig, true);
             } catch (e: any) {
                 const sel = portSel(portConfig);
-                const reason = e instanceof Error ? e.message : String(e);
-                const msg = `Failed to open serial port '${sel}': ${reason}`;
+                const resolved = e instanceof ProxyCommandError ? (e.data?.["serial.open"]?.path as string | undefined) : undefined;
+                const device = resolved || portConfig.path || sel;
+                const rawReason = e instanceof Error ? e.message : String(e);
+                const stripped = rawReason.replace(/^serial\.open failed:\s*/i, "");
+                const msg = /^failed to open serial port\b/i.test(stripped) ? stripped.charAt(0).toUpperCase() + stripped.slice(1) : `Failed to open serial port '${device}': ${stripped}`;
                 this.logError(msg);
-                getHostAdapter().showError(msg);
+                getHostAdapter().showSerialPortError?.(device, portConfig, msg);
             }
         }
     }
@@ -1017,7 +1034,7 @@ export class SerialPortManager implements ProxyConnectionDelegate {
         if (tcpPort <= 0) {
             const msg = `Serial port ${actualPath} has no TCP port assigned; cannot create view.`;
             this.logError(msg);
-            getHostAdapter().showError(msg);
+            getHostAdapter().showSerialPortError?.(actualPath || portSel(portConfig), portConfig, msg);
             return;
         }
         let view = this.serialPortViews.get(key);

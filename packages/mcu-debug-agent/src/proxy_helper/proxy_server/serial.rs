@@ -526,7 +526,12 @@ impl ProxyServer {
                     });
             }
             Err(e) => {
-                ControlResponse::error(seq, format!("serial.open failed: {e:#}"))
+                let data = ControlResponseData::SerialOpen {
+                    path,
+                    tcp_port: None,
+                    channel_id: None,
+                };
+                ControlResponse::error_with_data(seq, format!("serial.open failed: {e:#}"), data)
                     .send(&self.writer)
                     .unwrap_or_else(|e| {
                         eprintln!("Failed to send serial.open error: {}", e);

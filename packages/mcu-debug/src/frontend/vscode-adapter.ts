@@ -169,6 +169,11 @@ export class VscodeAdapter implements IHostAdapter {
     createSerialPortView(device: string, serialConfig: SerialParams, isNew: boolean, tcpPort: number): ISerialPortView {
         return SerialPortView.createOrGetTab(device, serialConfig, isNew, tcpPort);
     }
+
+    showSerialPortError(device: string, serialConfig: SerialParams, reason: string): void {
+        SerialPortView.showOpenError(device, serialConfig, reason);
+        this.showError(reason);
+    }
 }
 export class VSCodeOutputChannel implements IOutputChannel {
     private output: vscode.OutputChannel;

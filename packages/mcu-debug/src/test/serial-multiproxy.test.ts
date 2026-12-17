@@ -28,6 +28,7 @@ interface CreatedView {
 // on views created and picker items shown, without a real VS Code / CLI surface.
 class StubHostAdapter {
     createdViews: CreatedView[] = [];
+    serialPortErrors: Array<{ device: string; reason: string }> = [];
     quickPickItems: any[] = [];
     shownErrors: string[] = [];
     shownWarnings: string[] = [];
@@ -62,6 +63,9 @@ class StubHostAdapter {
             notifyReconnected() {},
             notifyDisconnected() {},
         } as any;
+    }
+    showSerialPortError(device: string, _cfg: any, reason: string) {
+        this.serialPortErrors.push({ device, reason });
     }
     showQuickPick(items: any[], _opts: any) {
         this.quickPickItems = items;
@@ -113,7 +117,7 @@ class FakeProxy {
         private availablePorts: any[],
         // silent: methods to swallow entirely (forces the client-side timeout to fire)
         // errors: methods to answer with success:false and the given message
-        private opts: { splitWrites?: boolean; silent?: string[]; errors?: Record<string, string> } = {},
+        private opts: { splitWrites?: boolean; silent?: string[]; errors?: Record<string, string | { message: string; data?: any }> } = {},
     ) {
         this.server = net.createServer((socket) => {
             this.sockets.push(socket);
@@ -202,9 +206,10 @@ class FakeProxy {
         if (this.opts.silent?.includes(msg.method)) {
             return; // never answer — the client must time itself out
         }
-        const errMsg = this.opts.errors?.[msg.method];
-        if (errMsg !== undefined) {
-            this.reply(socket, { seq, success: false, message: errMsg });
+        const errSpec = this.opts.errors?.[msg.method];
+        if (errSpec !== undefined) {
+            const payload = typeof errSpec === "string" ? { seq, success: false, message: errSpec } : { seq, success: false, message: errSpec.message, data: errSpec.data };
+            this.reply(socket, payload);
             return;
         }
         switch (msg.method) {
@@ -495,12 +500,18 @@ test("funnel stream-id space is per-connection (channel 100 on A ≠ channel 100
     assert.equal(connA.ensureStreamServer("127.0.0.1", "/dev/x", 100), sA);
 });
 
-test("serial.open failure surfaces a visible host error with the proxy reason", async (t) => {
+test("serial.open failure surfaces a visible host error with the resolved device path", async (t) => {
     stub.createdViews = [];
+    stub.serialPortErrors = [];
     stub.shownErrors = [];
     stub.consoleErrors = [];
-    const fake = new FakeProxy([avail("/dev/ttyACM0")], {
-        errors: { "serial.open": "serial.open failed: failed to open serial port '/dev/ttyACM0': Resource busy" },
+    const fake = new FakeProxy([avail("/dev/cu.usbmodem11103", "KitProg3")], {
+        errors: {
+            "serial.open": {
+                message: "serial.open failed: failed to open serial port '/dev/cu.usbmodem11103': Device or resource busy",
+                data: { "serial.open": { path: "/dev/cu.usbmodem11103" } },
+            },
+        },
     });
     await fake.listen();
 
@@ -511,16 +522,27 @@ test("serial.open failure surfaces a visible host error with the proxy reason", 
         fake.close();
     });
 
-    await mgr.createSerialPorts(launchArgs(fake.port, localCfg(fake.port)));
+    await mgr.createSerialPorts({
+        serialConfig: {
+            enabled: true,
+            ports: [{ match: "kitprog", baud_rate: 115200, data_bits: 8, stop_bits: "one", parity: "none", flow_control: "none", transport: "direct" }],
+        },
+        hostConfig: localCfg(fake.port),
+    } as any);
 
-    assert.equal(stub.createdViews.length, 0, "failed open must not create a view");
-    assert.equal(stub.shownErrors.length, 1, "failed open must notify the user via showError");
-    assert.match(stub.shownErrors[0], /\/dev\/ttyACM0/, "error names the port");
-    assert.match(stub.shownErrors[0], /Resource busy/, "error includes the proxy cause");
+    assert.equal(stub.createdViews.length, 0, "failed open must not create an active view");
+    assert.equal(stub.serialPortErrors.length, 1, "failed open must report the error via showSerialPortError");
+    assert.equal(stub.serialPortErrors[0].device, "/dev/cu.usbmodem11103", "error uses resolved device path rather than match selector");
+    assert.equal(
+        stub.serialPortErrors[0].reason,
+        "Failed to open serial port '/dev/cu.usbmodem11103': Device or resource busy",
+        "error message is clean and includes the OS cause without repeating serial.open failed",
+    );
     assert.equal(stub.consoleErrors.length, 1, "error is also logged once to debugConsoleError");
 });
 
 test("silent openSerialPort (reconnect path) suppresses errors and returns null", async (t) => {
+    stub.serialPortErrors = [];
     stub.shownErrors = [];
     stub.consoleErrors = [];
     const fake = new FakeProxy([avail("/dev/ttyACM0")], {
@@ -537,12 +559,14 @@ test("silent openSerialPort (reconnect path) suppresses errors and returns null"
 
     const res = await conn.openSerialPort(makeParams("/dev/ttyACM0"), true);
     assert.equal(res, null, "silent open returns null on error");
+    assert.equal(stub.serialPortErrors.length, 0, "silent open must not trigger showSerialPortError");
     assert.equal(stub.shownErrors.length, 0, "silent open must not pop up showError");
     assert.equal(stub.consoleErrors.length, 0, "silent open must not log console error");
 });
 
 test("invalid port entry in serialConfig warns and is skipped while valid ports still open", async (t) => {
     stub.createdViews = [];
+    stub.serialPortErrors = [];
     stub.shownWarnings = [];
     stub.shownErrors = [];
     const fake = new FakeProxy([avail("/dev/ttyACM0")]);

@@ -204,6 +204,13 @@ export interface IHostAdapter {
     createSerialPortView(device: string, serialConfig: SerialParams, isNew: boolean, tcpPort: number): ISerialPortView;
 
     /**
+     * Surface a serial-port open failure where the user looks for serial output.
+     * The VS Code adapter opens/reuses the UART Cockpit tab in error state (plus shows an error toast).
+     * The CLI adapter is a no-op because SerialPortManager already logs via debugConsoleError().
+     */
+    showSerialPortError(device: string, serialConfig: SerialParams, reason: string): void;
+
+    /**
      * Show a quick-pick list of labeled items and return the selected label,
      * or undefined if the user dismissed. CLI adapter may print the list and
      * return undefined.

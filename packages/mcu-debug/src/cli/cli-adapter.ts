@@ -180,6 +180,9 @@ export class CliAdapter implements IHostAdapter {
         this.serialPortViews.push(port);
         return port;
     }
+    showSerialPortError(_device: string, _serialConfig: SerialParams, _reason: string): void {
+        // SerialPortManager already logs the failure via debugConsoleError() -> logger.error().
+    }
     getSerialPortViews(): CLISerialPortView[] {
         return this.serialPortViews;
     }

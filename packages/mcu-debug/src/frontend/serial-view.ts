@@ -25,6 +25,7 @@ import { getUUidPrefixed, ManagedTab } from "./views/ManagedTab";
 import { CockpitPanel } from "./views/CockpitPanel";
 import type { TabKind } from "@mcu-debug/shared";
 import { AnsiHelpers } from "../common/ansi-helpers";
+import { portSel } from "../common/serial-manager";
 
 export class SerialPortView extends ManagedTab implements ISerialPortView {
     public readonly emitter = new EventEmitter();
@@ -33,22 +34,49 @@ export class SerialPortView extends ManagedTab implements ISerialPortView {
     readonly kind: TabKind = "uart";
     readonly direction = "both";
 
+    private static tabLabel(device: string, serialConfig: SerialParams): string {
+        return serialConfig.label || path.basename(device);
+    }
+
     static createOrGetTab(device: string, serialConfig: SerialParams, doClear: boolean = false, tcpPort: number = 0): SerialPortView {
-        const baseName = path.basename(device);
-        const existing = CockpitPanel.instance?.findTabByLabel(baseName) as unknown as SerialPortView | null;
+        const baseName = SerialPortView.tabLabel(device, serialConfig);
+        let existing = CockpitPanel.instance?.findTabByLabel(baseName) as unknown as SerialPortView | null;
+        if (!existing && !serialConfig.label) {
+            // If an earlier open failed before resolving a selector (e.g. match=kitprog),
+            // reuse that error tab and rename it to the resolved device path on success.
+            const selLabel = portSel({ ...serialConfig, path: undefined });
+            if (selLabel !== "<no selector>" && selLabel !== baseName) {
+                const candidate = CockpitPanel.instance?.findTabByLabel(selLabel) as unknown as SerialPortView | null;
+                if (candidate && candidate.state.kind === "error") {
+                    existing = candidate;
+                    existing.setLabel(baseName);
+                }
+            }
+        }
         if (existing) {
             // If a tab with the same name already exists, we will reuse it for the new serial port. This allows us to preserve the terminal buffer and other state in the tab, which can be useful for debugging purposes. We will just clear the buffer and reset the options to match the new serial port configuration.
             if (doClear) {
                 existing.clear();
             }
+            existing.device = device;
             existing.serialConfig = serialConfig;
-            existing.setLogFile(serialConfig.log_file ?? undefined);
             existing.setInputMode(serialConfig.input_mode ?? undefined);
-            existing.setState({ kind: "active" });
+            if (tcpPort > 0) {
+                existing.setLogFile(serialConfig.log_file ?? undefined);
+                existing.setTcpPort(tcpPort);
+                existing.setState({ kind: "active" });
+            }
             return existing;
         } else {
             return new SerialPortView(device, serialConfig, doClear, tcpPort);
         }
+    }
+
+    static showOpenError(device: string, serialConfig: SerialParams, reason: string): SerialPortView {
+        const view = SerialPortView.createOrGetTab(device, serialConfig, false, 0);
+        view.notifyError(reason);
+        CockpitPanel.instance?.activateTab(view.tabId, true);
+        return view;
     }
 
     constructor(
@@ -57,13 +85,13 @@ export class SerialPortView extends ManagedTab implements ISerialPortView {
         doClear: boolean = false,
         private tcpPort: number,
     ) {
-        const baseName = serialConfig.label || path.basename(device);
+        const baseName = SerialPortView.tabLabel(device, serialConfig);
         super(`serial-${getUUidPrefixed("serial")}`, baseName, "Enter input for serial port " + device, serialConfig.input_mode === "raw" ? "raw" : "cooked");
         if (this.tcpPort > 0) {
             this.restartSocket();
-        }
-        if (this.serialConfig.log_file) {
-            this.setLogFile(this.serialConfig.log_file);
+            if (this.serialConfig.log_file) {
+                this.setLogFile(this.serialConfig.log_file);
+            }
         }
         CockpitPanel.instance?.addTab(this);
     }
@@ -102,6 +130,12 @@ export class SerialPortView extends ManagedTab implements ISerialPortView {
     public notifyReconnected() {
         this.send(AnsiHelpers.greenFormat(`[${this.device} reconnected]\r\n`));
         this.setState({ kind: "active" });
+    }
+
+    public notifyError(reason: string) {
+        this.destroySocket();
+        this.send(AnsiHelpers.redFormat(`[${this.device} error] ${reason}\r\n`));
+        this.setState({ kind: "error", message: reason });
     }
 
     setTcpPort(port: number) {
