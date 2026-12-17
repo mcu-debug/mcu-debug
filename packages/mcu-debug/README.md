@@ -115,7 +115,7 @@ MCU-Debug is vendor-agnostic and includes built-in configurations for:
 *   **pyOCD**
 *   **ST-Link & ST-Util**
 *   **PE Micro**
-*   **Black Magic Probe (BMP)**
+*   **Black Magic Probe (BMP)** (Limited support)
 *   **QEMU (Emulation)**
 *   **External/Custom GDB Servers**
 

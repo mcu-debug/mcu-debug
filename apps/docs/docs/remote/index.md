@@ -69,6 +69,11 @@ differ in one thing — **who starts the Probe Agent, and therefore how much we 
 | `{ "type": "ssh", "ssh": { "host", "serverPath" } }`   | mcu-debug            | As above without the copy — runs the `mcu-debug-agent` you installed                                  |
 | `{ "type": "ssh", "ssh": { "host", "proxyPort", "token" } }` | **you**         | Only the `ssh -L` tunnel. No copy, no launch                                              |
 | `{ "proxy": { "host", "port", "token" } }`              | **you**             | Nothing at all — connects to that endpoint exactly as given                               |
+| `false`, or `{ "enabled": false }`                     | local (remote host) | Runs the gdb-server inside the remote environment (use when the probe is attached directly to the remote, e.g., `usbipd` in WSL or remote USB) |
+
+:::tip[Omitting `hostConfig` in a remote window]
+If you start debugging in a remote workspace (WSL, dev container, or Remote-SSH) without setting `hostConfig` in `launch.json`, `mcu-debug` prompts you to either **Try Host Probe** for that run (showing the gdb-server executable it will invoke on your local host) or **Run on Remote**. Set `"hostConfig": true` (probe on local host) or `"hostConfig": false` (probe attached to the remote) in `launch.json` to make your choice permanent.
+:::
 
 Two things worth committing to memory, because they are what the variants turn on:
 

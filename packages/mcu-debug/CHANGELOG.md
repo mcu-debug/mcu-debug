@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [v0.2.2] - 2026-12-18
+
+- **Major (Remote Proxy Versioning)**: `mcu-debug-proxy` is now a lightweight pure-TypeScript UI shim (~60 KB, down from ~11 MB) versioned independently from `mcu-debug` (`MIN_PROXY_VERSION = 0.2.2`). In remote workspaces (WSL, Dev Containers, Remote-SSH), `mcu-debug` automatically pushes its own matching `mcu-debug-agent` binary to `~/.mcu-debug/bin/agents/<version>/` on the Probe Host on first launch (with progress notification, SHA-256 verification, and in-use-safe cache pruning), eliminating routine version-mismatch failures between the two extensions.
+- **Added**: Funnel Protocol version (`protocol_version`) reporting in the Probe Agent so mixed-version windows sharing a single Probe Host distinguish compatible skew from genuinely breaking wire changes.
+- **Added**: Interactive prompt when starting a debug session in a remote workspace without `hostConfig` in `launch.json` (offering **Try Host Probe**, **Run on Remote** with workspace suppression after 3 runs, and a direct link to remote setup docs), plus a non-blocking warning in CLI mode.
+- **Fixed (WSL)**: Removed an older WSL `cmd.exe` shortcut in extension mode so VS Code in WSL always routes through `mcu-debug-proxy` and uses the provisioned Probe Agent (preserving the standalone CLI WSL path), and increased the initial proxy launch timeout to 30 s for first-time binary transfers.
+- **Fixed**: Restored SWO startup callbacks (`serverLaunchStarted` / `serverLaunchCompleted`) and `ports-done` signaling for `servertype: "external"` (and `bmp`).
+- **Fixed**: `da_helper::disasm_worker` test now creates its output directory before writing so fresh clones and git worktrees pass `npm run test:rust`.
+- **Docs**: Added *Under the Hood: Session Lifecycle & Command Hooks*, Windows Firewall notes for local & remote sessions, and an experimental/unsupported notice for `servertype: "bmp"`.
+
 ## [v0.2.1] - 2026-12-16
 
 - **Fixed**: Race condition between setting breakpoints and running post-start/reset session commands (e.g., `stepi`) that change target state while continuing for `runToEntryPoint`, which could prevent the debugger from stopping at the entry point or trigger repeated interrupt/continue loops.

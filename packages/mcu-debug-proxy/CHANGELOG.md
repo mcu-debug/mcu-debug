@@ -1,13 +1,18 @@
 # Change Log
 
-This extension's version tracks the main
-[MCU-Debug](https://marketplace.visualstudio.com/items?itemName=mcu-debug.mcu-debug) extension so
-that the two always install as a matched pair. Most entries here are version bumps with no
-functional change on this side — when in doubt, the detail for a given version is in the main
-extension's
+Starting with **v0.2.2**, this extension is a lightweight pure-TypeScript UI companion for
+[MCU-Debug](https://marketplace.visualstudio.com/items?itemName=mcu-debug.mcu-debug) and is
+versioned independently (MCU-Debug checks a minimum compatible proxy version and supplies its own
+matching `mcu-debug-agent` binary automatically). For debugger changes, see the main extension's
 [changelog](https://github.com/mcu-debug/mcu-debug/blob/main/packages/mcu-debug/CHANGELOG.md).
 
 ## [Unreleased]
+
+## [v0.2.2] - 2026-12-17
+
+- **Major**: Converted `mcu-debug-proxy` to a pure-TypeScript UI shim (~60 KB VSIX, down from ~11 MB) with independent versioning. `mcu-debug-agent` binaries are no longer bundled here — remote `mcu-debug` (>= 0.2.2) pushes its matching platform binary on demand into `~/.mcu-debug/bin/agents/<version>/` via chunked gzip upload with SHA-256 verification and in-use-safe cache pruning.
+- **Improved**: Added a clear, actionable update prompt if an older remote `mcu-debug` (< 0.2.2) tries to start a session before any agent binary has been cached.
+- **Improved**: Removed internal-only RPC commands (`startProxyServer`, `startReverseTunnel`, `getRemoteSshHost`) from Command Palette contributions while keeping their `onCommand:` activation events.
 
 ## [v0.2.1] - 2026-12-16
 

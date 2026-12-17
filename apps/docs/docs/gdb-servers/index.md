@@ -31,3 +31,14 @@ When in doubt, start with OpenOCD — it supports the most hardware combinations
 ## Multiple Probes
 
 If you have multiple probes connected simultaneously, use the `serialNumber` property if using JLink/ST-Link/stutil. Otherwise, use `serverArgs` property to pass probe serial numbers or USB IDs to the gdb-server to select the correct one. See the individual server pages for details.
+
+## Other & Experimental Server Types
+
+- **`external`**: Connect GDB directly to an already-running gdb-server via `gdbTarget` (e.g., `localhost:3333`). `mcu-debug` does not spawn or manage the server process; built-in RTT falls back to the TypeScript GDB engine.
+- **`qemu`**: Software emulator for local/container testing without physical hardware.
+- **`probe-rs`**: Experimental support.
+- **`bmp` (Black Magic Probe)**:
+
+:::caution[Black Magic Probe (`bmp`) is not ready]
+`servertype: "bmp"` is currently **untested and unsupported** beyond bare-minimum inherited code from Cortex-Debug, and is tracked in the backlog. If you rely on Black Magic Probe today, consider using a dedicated BMP extension until full support is implemented and tested. Or volunteer to help implement/test it.
+:::

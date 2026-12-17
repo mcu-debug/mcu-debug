@@ -244,10 +244,11 @@ Audit and update **both internal and external** documentation so nothing still d
 - [x] **Local (non-remote) launch:** Verified `mcu-debug-proxy` is untouched and local debugging works unchanged.
 - [x] **Release dry-run:** `node scripts/prepare-release.js --publish --vsx-also --dryrun` and `planExtensionActions` assertions verified proxy-first ordering, `--skip-duplicate` on `vsce`/`ovsx`, and independent `v<main>` / `proxy-v<proxy>` tags.
 - [x] **Docs build:** `npm run build --prefix apps/docs` succeeded with no new broken links or anchors.
-- [ ] **Remote launch (WSL / Dev Container / Remote-SSH):**
-  - First launch with empty `~/.mcu-debug/bin/agents/`: binary transfers once (with per-chunk progress notification), verifies SHA-256, launches Probe Agent, debugs cleanly.
-  - Second launch: `hasAgent` hits cache (0 ms transfer), reuses running daemon.
-  - `Developer: Show Probe Agent Status` works both before any agent is cached (`count: 0`) and while running (shows `log_file` and `exe.path` under `~/.mcu-debug/bin/agents/<version>/`).
+- [x] **Remote launch (Dev Container on macOS, WSL mirrored & NAT on Windows):**
+  - First launch with empty `~/.mcu-debug/bin/agents/`: binary transfers once (384 ms Linux->macOS arm64, 688 ms WSL->Windows x64, with per-chunk progress notification), verifies SHA-256, launches Probe Agent, debugs cleanly.
+  - Second launch & local-host coexistence: `hasAgent` hits cache (0 ms transfer), reuses running daemon across remote + local sessions, and dynamically widens listeners (`127.0.0.1` -> `127.0.0.1` + WSL NAT gateway).
+  - `Developer: Show Probe Agent Status` / `mcu-debug proxy --status` reports `log_file`, `protocol_version: 1`, and `exe.path` under `~/.mcu-debug/bin/agents/0.2.2/`.
+- [ ] **Remote-SSH launch (live):** Verify reverse-tunnel Remote-SSH flow end-to-end.
 - [ ] **In-use cache pruning (live):** With 4+ versions cached and an older one actively running (or draining), confirm pruning skips the live version and removes only unused old versions. *(Unit-tested in `agent-cache.test.ts`.)*
 - [ ] **Mixed-version test (live):**
   - Start newer daemon locally, then launch older remote: verify compatible `protocol_version` warns softly and works, while mismatched `protocol_version` prompts clearly to update remote `mcu-debug`. *(Policy unit-tested in `proxy-ext-policy.test.ts`.)*

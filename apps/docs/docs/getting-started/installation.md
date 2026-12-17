@@ -140,8 +140,12 @@ The extension activates when a `launch.json` with `"type": "mcu-debug"` is opene
 
 If you are debugging a probe attached to a different machine than your workspace, run
 **MCU-Debug Developer: Check Proxy Extension** from the Command Palette. It reports whether the
-proxy extension is reachable and whether the two extension versions match.
+proxy extension is reachable and meets the minimum required version.
 
 **MCU-Debug Developer: Show Probe Agent Status** answers the other half: what is actually running
 on the machine with the probe — which version, how long it has been up, how many debug sessions it
-is serving, and which addresses it accepts connections on.
+is serving, the active log file path, and which addresses it accepts connections on.
+
+:::note[Windows Defender Firewall prompt]
+On Windows, Windows Defender Firewall may prompt you to allow **`mcu-debug-agent.exe`** (publisher metadata: *MCU Debug Authors*) the first time you start a debug session after installing or updating `mcu-debug` — even for **local** (non-remote) debug sessions. This happens because each version runs from a new versioned path and listens on a local TCP port (`127.0.0.1`, or the WSL gateway IP in WSL NAT mode). Allowing access on **Private** networks stops Windows from re-prompting for that version (and is required for WSL NAT mode).
+:::

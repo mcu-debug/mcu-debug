@@ -106,6 +106,9 @@ export class GDBServerSession extends EventEmitter {
         await reapStaleProxyClient(this.session);
 
         if (this.session.args.servertype === "external") {
+            this.session.sendEvent(new GenericCustomEvent("ports-done", undefined));
+            this.serverController.serverLaunchStarted();
+            await this.serverController.serverLaunchCompleted();
             return;
         }
 
@@ -139,6 +142,10 @@ export class GDBServerSession extends EventEmitter {
         await TcpPortScanner.releaseHeldPorts();
 
         if (!executable) {
+            if (!this.usingParentServer) {
+                this.serverController.serverLaunchStarted();
+                await this.serverController.serverLaunchCompleted();
+            }
             return;
         }
 
