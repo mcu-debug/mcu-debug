@@ -25,7 +25,7 @@ use std::io;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::Child;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
@@ -228,6 +228,69 @@ pub struct StreamMeta {
     pub duplicate_of: Option<u8>,
 }
 
+// ── Active session registry ───────────────────────────────────────────────────
+
+/// Registry of live [`ProxyServer`] connections so admin drain (`--shutdown` / upgrade
+/// handover) can immediately close serial-only (non-debug) connections while letting
+/// active gdb-server debug sessions drain to completion.
+#[derive(Default)]
+pub struct ActiveSessionRegistry {
+    next_id: AtomicU64,
+    sessions: Mutex<Vec<ActiveSessionEntry>>,
+}
+
+struct ActiveSessionEntry {
+    id: u64,
+    tx: Sender<ProxyEvent>,
+    is_debug: Arc<AtomicBool>,
+}
+
+/// RAII registration guard returned by [`ActiveSessionRegistry::register`].
+pub struct ActiveSessionGuard {
+    id: u64,
+    registry: Arc<ActiveSessionRegistry>,
+}
+
+impl Drop for ActiveSessionGuard {
+    fn drop(&mut self) {
+        let mut sessions = self.registry.sessions.lock_recover();
+        sessions.retain(|e| e.id != self.id);
+    }
+}
+
+impl ActiveSessionRegistry {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    pub fn register(self: &Arc<Self>, tx: Sender<ProxyEvent>, is_debug: Arc<AtomicBool>) -> ActiveSessionGuard {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        self.sessions
+            .lock_recover()
+            .push(ActiveSessionEntry { id, tx, is_debug });
+        ActiveSessionGuard {
+            id,
+            registry: Arc::clone(self),
+        }
+    }
+
+    /// Notify every non-debug (serial-only / idle) connection to close immediately.
+    /// Returns `(debug_sessions, closed_non_debug)`.
+    pub fn drain_non_debug(&self) -> (usize, usize) {
+        let sessions = self.sessions.lock_recover();
+        let mut debug_sessions = 0usize;
+        let mut closed_non_debug = 0usize;
+        for entry in sessions.iter() {
+            if entry.is_debug.load(Ordering::SeqCst) {
+                debug_sessions += 1;
+            } else if entry.tx.send(ProxyEvent::DrainNonDebug).is_ok() {
+                closed_non_debug += 1;
+            }
+        }
+        (debug_sessions, closed_non_debug)
+    }
+}
+
 // ── ProxyServer ───────────────────────────────────────────────────────────────
 
 pub struct ProxyServer {
@@ -313,6 +376,10 @@ pub struct ProxyServer {
     /// child (port waiters mid-connect, the serial error forwarder) so they stop
     /// promptly instead of lingering.
     cancel: Arc<AtomicBool>,
+    /// Set once `Initialize` succeeds for a debug session (as opposed to a persistent
+    /// serial-only client). Used by admin drain to close serial-only connections
+    /// immediately while letting active gdb-server sessions finish cleanly.
+    is_debug: Arc<AtomicBool>,
 }
 
 impl Drop for ProxyServer {
@@ -365,7 +432,16 @@ impl ProxyServer {
             serial_error_subs: std::collections::HashSet::new(),
             serial_direct_paths: std::collections::HashSet::new(),
             cancel: Arc::new(AtomicBool::new(false)),
+            is_debug: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    pub fn is_debug_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.is_debug)
+    }
+
+    pub fn event_sender(&self) -> Sender<ProxyEvent> {
+        self.event_tx.clone()
     }
 
     pub(super) fn unsubscribe_serial_available(&mut self) {
@@ -829,6 +905,12 @@ impl ProxyServer {
                         "Sent serial.availableChanged event (revision {}, ports {})",
                         revision, port_count
                     );
+                }
+                ProxyEvent::DrainNonDebug => {
+                    if !self.is_debug.load(Ordering::SeqCst) {
+                        eprintln!("Closing non-debug (serial-only) connection for proxy drain");
+                        break;
+                    }
                 }
             }
         }

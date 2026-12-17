@@ -49,7 +49,7 @@ use std::time::Duration;
 use crate::common::sync::MutexExt;
 use crate::proxy_helper::admin::{self, AdminContext};
 use crate::proxy_helper::lifetime::Lifetime;
-use crate::proxy_helper::proxy_server::{ProxyServer, SerialPortRegistry};
+use crate::proxy_helper::proxy_server::{ActiveSessionRegistry, ProxyServer, SerialPortRegistry};
 use crate::proxy_helper::run::ProxyArgs;
 use crate::proxy_helper::serial_available::SerialAvailabilityHub;
 
@@ -70,6 +70,7 @@ pub struct AcceptCtx {
     pub admin_ctx: Arc<AdminContext>,
     pub serial_registry: SerialPortRegistry,
     pub serial_available_hub: Arc<SerialAvailabilityHub>,
+    pub active_sessions: Arc<ActiveSessionRegistry>,
     /// Handles for in-flight connection threads. Shared because any listener can add
     /// to it; the main thread drains and joins it during shutdown so every
     /// `ProxyServer` is dropped (killing its gdb-server children) before we exit.
@@ -359,6 +360,7 @@ fn accept_loop(listener: TcpListener, ctx: Arc<AcceptCtx>, stop: Arc<AtomicBool>
                 let lifetime = Arc::clone(&ctx.lifetime);
                 let admin_ctx = Arc::clone(&ctx.admin_ctx);
                 let draining = Arc::clone(&ctx.draining);
+                let active_sessions = Arc::clone(&ctx.active_sessions);
                 let conn_addr = addr.clone();
                 let handle = thread::spawn(move || match admin::discriminate(&stream) {
                     admin::Kind::Session => {
@@ -376,6 +378,14 @@ fn accept_loop(listener: TcpListener, ctx: Arc<AcceptCtx>, stop: Arc<AtomicBool>
                         // (session end) may arm the idle timer.
                         let _session_ref = lifetime.acquire();
                         let mut new_client = ProxyServer::new(conn_args, stream, registry, hub);
+                        let _active_guard =
+                            active_sessions.register(new_client.event_sender(), new_client.is_debug_flag());
+                        // Re-check after registering so a drain that raced between the check above
+                        // and registration cannot leave a serial-only client parked indefinitely.
+                        if draining.load(Ordering::SeqCst) {
+                            log::info!("Draining — closing newly accepted session on {conn_addr}");
+                            return;
+                        }
                         new_client.message_loop().unwrap_or_else(|e| {
                             log::error!("Error in client message loop: {}", e);
                         });
@@ -766,6 +776,7 @@ mod tests {
             rsp_trace: "off".to_string(),
             daemonized: true,
         };
+        let active_sessions = ActiveSessionRegistry::new();
         let admin_ctx = Arc::new(AdminContext {
             token: "test-token-0123456789".to_string(),
             lifetime: Arc::clone(&lifetime),
@@ -776,6 +787,7 @@ mod tests {
             // and wake directly through the set under test.
             accept_set: Arc::new(AcceptSet::new()),
             serial_registry: Arc::new(Mutex::new(HashMap::new())),
+            active_sessions: Arc::clone(&active_sessions),
             local_port: 0,
             endpoint_path: std::path::PathBuf::from("/nonexistent/endpoint.json"),
             pid: std::process::id(),
@@ -794,6 +806,7 @@ mod tests {
             admin_ctx,
             serial_registry: Arc::new(Mutex::new(HashMap::new())),
             serial_available_hub: Arc::new(SerialAvailabilityHub::new()),
+            active_sessions,
             client_threads: Mutex::new(Vec::new()),
         }
     }

@@ -266,3 +266,85 @@ fn test_proxy_server() {
         panic!("Expected AllocatePorts response data");
     }
 }
+
+#[test]
+fn active_session_registry_drains_only_non_debug_sessions() {
+    let reg = ActiveSessionRegistry::new();
+    let (tx_serial, rx_serial) = std::sync::mpsc::channel();
+    let (tx_debug, rx_debug) = std::sync::mpsc::channel();
+    let is_debug_serial = Arc::new(AtomicBool::new(false));
+    let is_debug_gdb = Arc::new(AtomicBool::new(true));
+
+    let guard_serial = reg.register(tx_serial, Arc::clone(&is_debug_serial));
+    let _guard_debug = reg.register(tx_debug, Arc::clone(&is_debug_gdb));
+
+    let (debug_count, closed_non_debug) = reg.drain_non_debug();
+    assert_eq!(debug_count, 1);
+    assert_eq!(closed_non_debug, 1);
+    assert!(matches!(rx_serial.try_recv(), Ok(ProxyEvent::DrainNonDebug)));
+    assert!(rx_debug.try_recv().is_err(), "active debug session must not be closed");
+
+    drop(guard_serial);
+    let (debug_count_after, closed_after) = reg.drain_non_debug();
+    assert_eq!(debug_count_after, 1);
+    assert_eq!(closed_after, 0);
+}
+
+#[test]
+fn serial_only_session_exits_immediately_on_drain_non_debug() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral");
+    let addr = listener.local_addr().unwrap();
+    let reg = ActiveSessionRegistry::new();
+    let reg_server = Arc::clone(&reg);
+
+    let server_thread = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().expect("accept");
+        let args = ProxyArgs {
+            host: None,
+            port: 0,
+            token: Some("test-token".to_string()),
+            debug: false,
+            log_stderr: false,
+            log_dir: None,
+            heartbeat: false,
+            instance: "default".to_string(),
+            idle_timeout: 0,
+            status: false,
+            shutdown: false,
+            all: false,
+            close_serial: None,
+            no_rsp_mux: false,
+            rsp_trace: "off".to_string(),
+            daemonized: true,
+        };
+        let registry: SerialPortRegistry = Arc::new(Mutex::new(HashMap::new()));
+        let hub = Arc::new(SerialAvailabilityHub::new());
+        let mut server = ProxyServer::new(args, stream, registry, hub);
+        let _guard = reg_server.register(server.event_sender(), server.is_debug_flag());
+        server.message_loop().expect("message_loop");
+    });
+
+    let mut client = TcpStream::connect(addr).expect("connect");
+    client.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+
+    // Wait briefly for the server thread to register the connection.
+    let mut drained = (0, 0);
+    for _ in 0..50 {
+        drained = reg.drain_non_debug();
+        if drained.1 == 1 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        drained,
+        (0, 1),
+        "serial-only connection should be registered and drained"
+    );
+
+    // Server closes the socket on Drop and exits without waiting for the client to disconnect.
+    let mut buf = [0u8; 16];
+    let n = client.read(&mut buf).unwrap_or(0);
+    assert_eq!(n, 0, "expected EOF after proxy closed serial-only connection");
+    server_thread.join().expect("server thread exited cleanly");
+}

@@ -312,7 +312,7 @@ impl ProxyServer {
                 if elapsed >= Duration::from_millis(250) {
                     log::warn!("serial.open SLOW: seq {} failed to resolve after {:?}", seq, elapsed);
                 }
-                ControlResponse::error(seq, format!("serial.open failed: {e}"))
+                ControlResponse::error(seq, format!("serial.open failed: {e:#}"))
                     .send(&self.writer)
                     .unwrap_or_else(|e| {
                         eprintln!("Failed to send serial.open error: {e}");
@@ -526,7 +526,7 @@ impl ProxyServer {
                     });
             }
             Err(e) => {
-                ControlResponse::error(seq, format!("serial.open failed: {e}"))
+                ControlResponse::error(seq, format!("serial.open failed: {e:#}"))
                     .send(&self.writer)
                     .unwrap_or_else(|e| {
                         eprintln!("Failed to send serial.open error: {}", e);

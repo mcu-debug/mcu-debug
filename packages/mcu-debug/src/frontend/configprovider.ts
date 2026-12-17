@@ -5,7 +5,7 @@ import { McuDebugConfigurationProviderBase } from "../common/config-provider";
 import { VscodeAdapter } from "./vscode-adapter";
 import { ensureProxyForLaunch, needsProxyExtension } from "./activate-proxy";
 import { SerialPortManager } from "../common/serial-manager";
-import { logger } from "../common/logger";
+import { getHostAdapter } from "../common/host-adapter";
 
 const REMOTE_DOCS_URL = "https://mcu-debug.github.io/mcu-debug/docs/remote#configuring-the-gdb-server-for-remote";
 const SKIP_REMOTE_HOST_PROMPT_SERVERS = new Set(["external", "qemu", "bmp"]);
@@ -160,7 +160,9 @@ export class McuDebugConfigurationProvider implements vscode.DebugConfigurationP
     private openSerialPorts(config: ConfigurationArguments) {
         const copy = JSON.parse(JSON.stringify(config)) as ConfigurationArguments;
         this.serialPortManager.createSerialPorts(copy).catch((e) => {
-            logger.error(`Failed to open serial ports: ${e instanceof Error ? e.message : String(e)}`);
+            const msg = `Failed to open serial ports: ${e instanceof Error ? e.message : String(e)}`;
+            getHostAdapter().debugMessage(msg);
+            getHostAdapter().showError(msg);
         });
     }
 }

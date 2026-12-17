@@ -187,6 +187,7 @@ impl ProxyServer {
                 self.exit = true;
             } else {
                 eprintln!("Initialization successful");
+                self.is_debug.store(true, Ordering::SeqCst);
                 self.server_cwd = dir.clone();
                 let data = ControlResponseData::Initialize {
                     version: CURRENT_VERSION.to_string(),

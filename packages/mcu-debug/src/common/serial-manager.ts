@@ -611,11 +611,10 @@ export class ProxyConnection {
             }
             return openInfo;
         } catch (err) {
-            if (!silent) {
-                const sel = portSel(serialParams);
-                this.logError(`Failed to open serial port ${sel}: ${err}`);
+            if (silent) {
+                return null;
             }
-            return null;
+            throw err;
         }
     }
 
@@ -920,18 +919,18 @@ export class SerialPortManager implements ProxyConnectionDelegate {
 
     private cleanupSerialConfig(args: ConfigurationArguments) {
         const serialConfig = args.serialConfig as any as SerialConfig | undefined;
-        const ports: SerialParams[] = [];
-        if (serialConfig?.enabled && ports && ports.length > 0) {
-            for (const portConfig of ports) {
+        if (serialConfig?.enabled && serialConfig.ports && serialConfig.ports.length > 0) {
+            const validPorts: SerialParams[] = [];
+            for (const portConfig of serialConfig.ports) {
                 if (!portConfig.path && !portConfig.serial && !portConfig.vid && !portConfig.pid && !portConfig.match) {
-                    this.logError(
-                        `Invalid serial port configuration: ${JSON.stringify(portConfig)}. Each port must have at least one of path/serial/vid/pid/match. This port configuration will be ignored.`,
-                    );
+                    const msg = `Invalid serial port configuration: ${JSON.stringify(portConfig)}. Each port must have at least one of path/serial/vid/pid/match. This port configuration will be ignored.`;
+                    this.logError(msg);
+                    getHostAdapter().showWarning(msg);
                 } else {
-                    ports.push(portConfig);
+                    validPorts.push(portConfig);
                 }
             }
-            serialConfig.ports = ports;
+            serialConfig.ports = validPorts;
         }
         if (!serialConfig || !serialConfig.enabled || !serialConfig.ports || serialConfig.ports.length === 0) {
             if (serialConfig) {
@@ -956,13 +955,17 @@ export class SerialPortManager implements ProxyConnectionDelegate {
         const tmpHostConfig: HostConfig = rawHostConfig || defaultSerialHostConfig();
         const resolvedHostConfig = await this.resolveProxy(tmpHostConfig);
         if (!resolvedHostConfig || !resolvedHostConfig.pvtProxyPort || resolvedHostConfig.pvtProxyPort <= 0) {
-            this.logError(`Failed to resolve proxy configuration for serial ports. Serial ports will not be available.`);
+            const msg = `Failed to resolve proxy configuration for serial ports. Serial ports will not be available.`;
+            this.logError(msg);
+            getHostAdapter().showError(msg);
             return;
         }
         const conn = this.getOrCreateConnection(resolvedHostConfig);
         const initDone = await conn.connect(resolvedHostConfig);
         if (!initDone) {
-            this.logError(`Failed to connect to proxy for serial ports. Serial ports will not be available.`);
+            const msg = `Failed to connect to proxy for serial ports. Serial ports will not be available.`;
+            this.logError(msg);
+            getHostAdapter().showError(msg);
             return;
         }
         const serialConfig = args.serialConfig;
@@ -971,17 +974,21 @@ export class SerialPortManager implements ProxyConnectionDelegate {
                 const pInfo = await conn.openSerialPort(portConfig);
                 if (!pInfo) {
                     const sel = portSel(portConfig);
-                    this.logError(`Failed to open serial port ${sel}`);
+                    const msg = `Failed to open serial port '${sel}': empty response from proxy`;
+                    this.logError(msg);
+                    getHostAdapter().showError(msg);
                     continue;
                 }
-                // TODO: Remove following debug stuff
                 const pInfoStr = JSON.stringify(pInfo);
                 const configStr = JSON.stringify(portConfig);
                 this.logInfo(`Serial port ${configStr} opened successfully on proxy ${pInfoStr}`);
                 await this.createOrUpdateViewWithSerialInfo(conn, pInfo, portConfig, true);
             } catch (e: any) {
-                const sel = JSON.stringify(portConfig);
-                this.logError(`Failed to open serial port ${sel}: ${e.message}`);
+                const sel = portSel(portConfig);
+                const reason = e instanceof Error ? e.message : String(e);
+                const msg = `Failed to open serial port '${sel}': ${reason}`;
+                this.logError(msg);
+                getHostAdapter().showError(msg);
             }
         }
     }
@@ -1008,7 +1015,9 @@ export class SerialPortManager implements ProxyConnectionDelegate {
             tcpPort = (await server.whenReady()) || 0;
         }
         if (tcpPort <= 0) {
-            this.logError(`Serial port ${actualPath} has no TCP port assigned; cannot create view.`);
+            const msg = `Serial port ${actualPath} has no TCP port assigned; cannot create view.`;
+            this.logError(msg);
+            getHostAdapter().showError(msg);
             return;
         }
         let view = this.serialPortViews.get(key);

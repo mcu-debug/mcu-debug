@@ -228,6 +228,9 @@ pub struct AdminContext {
     /// path is the only operator-level way to release a device that a wedged client
     /// is still holding.
     pub serial_registry: crate::proxy_helper::proxy_server::SerialPortRegistry,
+    /// Live client connections, so `begin_drain` / `begin_upgrade` can close serial-only
+    /// connections immediately while letting active gdb-server sessions finish cleanly.
+    pub active_sessions: Arc<crate::proxy_helper::proxy_server::ActiveSessionRegistry>,
     pub local_port: u16,
     pub endpoint_path: PathBuf,
     pub pid: u32,
@@ -348,28 +351,39 @@ fn begin_upgrade(req: &AdminRequest, ctx: &Arc<AdminContext>, peer_is_loopback: 
         singleton::Handover::UpgradeByExe => "same version, newer executable",
         singleton::Handover::UpgradeByBuild => "same version, different build",
     };
-    let active = ctx.lifetime.count();
-    if !ctx.superseded.swap(true, Ordering::SeqCst) {
+    let first = !ctx.superseded.swap(true, Ordering::SeqCst);
+    if first {
         ctx.draining.store(true, Ordering::SeqCst);
+    }
+    let (debug_sessions, closed_non_debug) = ctx.active_sessions.drain_non_debug();
+    if first {
         if let Ok(mut ep) = singleton::read_endpoint(&ctx.endpoint_path) {
             ep.state = singleton::STATE_DRAINING.into();
             let _ = singleton::write_endpoint_atomic(&ctx.endpoint_path, &ep);
         }
         // Break the accept loop NOW so run() releases the lock immediately; the
-        // successor is waiting to acquire it. Existing sessions keep running.
+        // successor is waiting to acquire it. Existing debug sessions keep running while
+        // serial-only connections close immediately so they release COM/USB ports.
         log::info!(
-            "Superseded by v{} ({reason}) — releasing identity; {active} session(s) will finish here",
+            "Superseded by v{} ({reason}) — releasing identity; {debug_sessions} debug session(s) finish here, closed {closed_non_debug} serial-only connection(s)",
             req.version
         );
         crate::proxy_helper::run::trigger_graceful_shutdown(&ctx.stop_flag, &ctx.accept_set);
     }
+    let message = if debug_sessions == 0 {
+        if closed_non_debug > 0 {
+            format!("superseded: releasing lock (closed {closed_non_debug} serial-only connection(s))")
+        } else {
+            "superseded: releasing lock".to_string()
+        }
+    } else {
+        format!("superseded: releasing lock; {debug_sessions} active debug session(s) finish on the old proxy")
+    };
     AdminResponse {
         ok: true,
         error: None,
         status: None,
-        message: Some(format!(
-            "superseded: releasing lock; {active} session(s) finish on the old proxy"
-        )),
+        message: Some(message),
         closed: Vec::new(),
         hosts: Vec::new(),
     }
@@ -379,13 +393,14 @@ fn begin_upgrade(req: &AdminRequest, ctx: &Arc<AdminContext>, peer_is_loopback: 
 /// session ends. Idempotent. The same shape as an upgrade hand-off, minus the successor
 /// — `run()` releases the lock and removes `endpoint.json` as soon as the accept loops stop.
 fn begin_drain(ctx: &Arc<AdminContext>) -> AdminResponse {
-    let active = ctx.lifetime.count();
+    let first = !ctx.draining.swap(true, Ordering::SeqCst);
+    let (debug_sessions, closed_non_debug) = ctx.active_sessions.drain_non_debug();
 
-    if !ctx.draining.swap(true, Ordering::SeqCst) {
+    if first {
         // Say so. Without this the only evidence a drain ever started was the stream of
         // refusals that followed it, with nothing to explain them.
         log::info!(
-            "Drain requested — {active} active session(s); releasing the instance and serving them to completion"
+            "Drain requested — {debug_sessions} active debug session(s), closing {closed_non_debug} serial-only connection(s); releasing the instance"
         );
         // Mark the record first: run() removes it once the accept loops exit, and until
         // then this is what tells a reader the instance is on its way out.
@@ -394,21 +409,27 @@ fn begin_drain(ctx: &Arc<AdminContext>) -> AdminResponse {
             let _ = singleton::write_endpoint_atomic(&ctx.endpoint_path, &ep);
         }
         // Give up the instance *now*, exactly as an upgrade does, rather than holding it
-        // until the last session ends. Holding it is what made a drained proxy a deadlock:
-        // it kept the lock and the listener only to refuse everything, so no new proxy
-        // could start, while a single long-lived session -- a serial port left open in an
-        // editor panel -- kept it from ever exiting. run() serves existing sessions to
-        // completion after the loops stop, and exits when they finish.
+        // until the last session ends. Serial-only connections are closed immediately so
+        // they release OS serial ports and let the proxy exit promptly when no gdb-server
+        // session is active; active gdb-server sessions are still served to completion.
         crate::proxy_helper::run::trigger_graceful_shutdown(&ctx.stop_flag, &ctx.accept_set);
     }
+
+    let message = if debug_sessions == 0 {
+        if closed_non_debug > 0 {
+            format!("shutting down (closed {closed_non_debug} serial-only connection(s))")
+        } else {
+            "shutting down".to_string()
+        }
+    } else {
+        format!("draining: {debug_sessions} active debug session(s); will exit when they finish")
+    };
 
     AdminResponse {
         ok: true,
         error: None,
         status: None,
-        message: Some(format!(
-            "draining: {active} active session(s); will exit when they finish"
-        )),
+        message: Some(message),
         closed: Vec::new(),
         hosts: Vec::new(),
     }

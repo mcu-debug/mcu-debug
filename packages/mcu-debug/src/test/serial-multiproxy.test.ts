@@ -29,11 +29,20 @@ interface CreatedView {
 class StubHostAdapter {
     createdViews: CreatedView[] = [];
     quickPickItems: any[] = [];
+    shownErrors: string[] = [];
+    shownWarnings: string[] = [];
+    consoleErrors: string[] = [];
     debugConsoleMessage(_m: string) {}
-    debugConsoleError(_m: string) {}
+    debugConsoleError(m: string) {
+        this.consoleErrors.push(m);
+    }
     debugMessage(_m: string) {}
-    showError(_m: string) {}
-    showWarning(_m: string) {}
+    showError(m: string) {
+        this.shownErrors.push(m);
+    }
+    showWarning(m: string) {
+        this.shownWarnings.push(m);
+    }
     showInfo(_m: string) {}
     getRemoteName(): string | undefined {
         return undefined;
@@ -484,4 +493,75 @@ test("funnel stream-id space is per-connection (channel 100 on A ≠ channel 100
     assert.notEqual(sA.getPort(), sB.getPort(), "channel 100 on A and B are distinct servers");
     // Re-fetching the same channel on A returns the same server (idempotent).
     assert.equal(connA.ensureStreamServer("127.0.0.1", "/dev/x", 100), sA);
+});
+
+test("serial.open failure surfaces a visible host error with the proxy reason", async (t) => {
+    stub.createdViews = [];
+    stub.shownErrors = [];
+    stub.consoleErrors = [];
+    const fake = new FakeProxy([avail("/dev/ttyACM0")], {
+        errors: { "serial.open": "serial.open failed: failed to open serial port '/dev/ttyACM0': Resource busy" },
+    });
+    await fake.listen();
+
+    const resolver: ProxyResolver = async () => localCfg(fake.port);
+    const mgr = new SerialPortManager(resolver);
+    t.after(() => {
+        mgr.dispose();
+        fake.close();
+    });
+
+    await mgr.createSerialPorts(launchArgs(fake.port, localCfg(fake.port)));
+
+    assert.equal(stub.createdViews.length, 0, "failed open must not create a view");
+    assert.equal(stub.shownErrors.length, 1, "failed open must notify the user via showError");
+    assert.match(stub.shownErrors[0], /\/dev\/ttyACM0/, "error names the port");
+    assert.match(stub.shownErrors[0], /Resource busy/, "error includes the proxy cause");
+    assert.equal(stub.consoleErrors.length, 1, "error is also logged once to debugConsoleError");
+});
+
+test("silent openSerialPort (reconnect path) suppresses errors and returns null", async (t) => {
+    stub.shownErrors = [];
+    stub.consoleErrors = [];
+    const fake = new FakeProxy([avail("/dev/ttyACM0")], {
+        errors: { "serial.open": "serial.open failed: Resource busy" },
+    });
+    await fake.listen();
+
+    const conn = new ProxyConnection("silent-open", { onPortError() {} }, "local");
+    t.after(() => {
+        conn.dispose();
+        fake.close();
+    });
+    assert.equal(await conn.connect(localCfg(fake.port)), true);
+
+    const res = await conn.openSerialPort(makeParams("/dev/ttyACM0"), true);
+    assert.equal(res, null, "silent open returns null on error");
+    assert.equal(stub.shownErrors.length, 0, "silent open must not pop up showError");
+    assert.equal(stub.consoleErrors.length, 0, "silent open must not log console error");
+});
+
+test("invalid port entry in serialConfig warns and is skipped while valid ports still open", async (t) => {
+    stub.createdViews = [];
+    stub.shownWarnings = [];
+    stub.shownErrors = [];
+    const fake = new FakeProxy([avail("/dev/ttyACM0")]);
+    await fake.listen();
+
+    const resolver: ProxyResolver = async () => localCfg(fake.port);
+    const mgr = new SerialPortManager(resolver);
+    t.after(() => {
+        mgr.dispose();
+        fake.close();
+    });
+
+    await mgr.createSerialPorts({
+        serialConfig: { enabled: true, ports: [{ baud_rate: 115200 } as any, makeParams("/dev/ttyACM0")] },
+        hostConfig: localCfg(fake.port),
+    } as any);
+
+    assert.equal(stub.shownWarnings.length, 1, "invalid port entry triggers a warning");
+    assert.equal(stub.shownErrors.length, 0, "valid port opens without error");
+    assert.equal(stub.createdViews.length, 1, "valid port still opens");
+    assert.equal(stub.createdViews[0].device, "/dev/ttyACM0");
 });

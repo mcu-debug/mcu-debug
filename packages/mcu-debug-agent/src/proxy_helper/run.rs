@@ -36,7 +36,7 @@ use crate::proxy_helper::admin::{self, AdminContext};
 use crate::proxy_helper::lifetime::Lifetime;
 use crate::proxy_helper::listeners;
 use crate::proxy_helper::log_cleanup;
-use crate::proxy_helper::proxy_server::SerialPortRegistry;
+use crate::proxy_helper::proxy_server::{ActiveSessionRegistry, SerialPortRegistry};
 use crate::proxy_helper::serial_available::{start_serial_available_watcher, SerialAvailabilityHub};
 use crate::proxy_helper::singleton;
 
@@ -1135,6 +1135,7 @@ pub fn run(mut args: ProxyArgs) -> Result<()> {
     // the admin context because admin reports on it (`--status`) and force-closes
     // through it (`--close-serial`).
     let serial_registry: SerialPortRegistry = Arc::new(Mutex::new(std::collections::HashMap::new()));
+    let active_sessions = ActiveSessionRegistry::new();
 
     // Shared context for admin (`--status` / `--shutdown` / `upgrade` /
     // `--close-serial`) connections.
@@ -1146,6 +1147,7 @@ pub fn run(mut args: ProxyArgs) -> Result<()> {
         stop_flag: stop_flag.clone(),
         accept_set: Arc::clone(&accept_set),
         serial_registry: Arc::clone(&serial_registry),
+        active_sessions: Arc::clone(&active_sessions),
         local_port,
         endpoint_path: instance.endpoint_path.clone(),
         pid: std::process::id(),
@@ -1263,6 +1265,7 @@ pub fn run(mut args: ProxyArgs) -> Result<()> {
         admin_ctx: Arc::clone(&admin_ctx),
         serial_registry,
         serial_available_hub,
+        active_sessions,
         client_threads: Mutex::new(Vec::new()),
     });
 

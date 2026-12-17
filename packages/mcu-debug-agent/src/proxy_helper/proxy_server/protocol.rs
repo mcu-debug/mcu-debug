@@ -149,6 +149,10 @@ pub enum ProxyEvent {
     /// Emitted by `spawn_session_thread` so the loop always learns of the death
     /// (even on panic) and can end the session for fatal roles or note the rest.
     SessionThreadExited { role: SessionThreadRole, panicked: bool },
+    /// Admin drain (`--shutdown` or upgrade handover): close this connection immediately if it
+    /// has no active gdb-server debug session (e.g. a persistent serial-only client), so it
+    /// releases OS serial ports and lets the proxy exit without blocking.
+    DrainNonDebug,
 }
 
 // ── Misc shared types ─────────────────────────────────────────────────────────
