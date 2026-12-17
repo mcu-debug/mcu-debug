@@ -343,7 +343,7 @@ export class AgentCache {
         upload.chunks.push(buf);
         upload.receivedBytes += buf.length;
         upload.nextSeq++;
-        return { ok: true };
+        return { ok: true, numBytes: buf.length, totalBytes: upload.receivedBytes };
     }
 
     public async commitUpload(req: DeployAgentCommitRequest, hooks?: CommitUploadHooks): Promise<DeployAgentCommitResponse> {

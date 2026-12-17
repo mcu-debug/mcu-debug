@@ -642,7 +642,9 @@ export function activate(context: vscode.ExtensionContext) {
             return agentCache.beginUpload(req);
         }),
         vscode.commands.registerCommand("mcu-debug-proxy.deployAgentChunk", (req: DeployAgentChunkRequest) => {
-            return agentCache.appendChunk(req);
+            const ret = agentCache.appendChunk(req);
+            trace("deploy.chunked", { numBytes: ret?.numBytes, totalBytes: ret?.totalBytes, seq: req?.seq, uploadId: req?.uploadId });
+            return ret;
         }),
         vscode.commands.registerCommand("mcu-debug-proxy.deployAgentCommit", async (req: DeployAgentCommitRequest) => {
             const res = await agentCache.commitUpload(req, {
@@ -656,6 +658,7 @@ export function activate(context: vscode.ExtensionContext) {
         // launches-or-reuses the singleton and returns its port + reported token.
         vscode.commands.registerCommand("mcu-debug-proxy.startProxyServer", (policy: ProxyLaunchPolicy, agentRef?: ProxyAgentRef) => {
             if (policy) {
+                trace("startProxy.policy", { policy: JSON.stringify(policy, null, 2) });
                 return startProxyServerWrapper(policy, agentRef);
             }
             // Returning undefined reads to the caller as "the command is not there", which is a
@@ -682,7 +685,9 @@ export function activate(context: vscode.ExtensionContext) {
         // This is stable public API (no proposed API required), making it safe to call from
         // the workspace extension running on the remote host.
         vscode.commands.registerCommand("mcu-debug-proxy.getRemoteSshHost", () => {
-            return getRemoteShhHost();
+            const ret = getRemoteShhHost();
+            trace("getRemoteSshHost.result", { result: JSON.stringify(ret, null, 2) });
+            return ret;
         }),
     ];
     context.subscriptions.push(...disposables);

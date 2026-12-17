@@ -139,6 +139,8 @@ export interface DeployAgentChunkRequest {
 
 export interface DeployAgentChunkResponse {
     ok: boolean;
+    numBytes: number;
+    totalBytes: number;
 }
 
 export interface DeployAgentCommitRequest {
