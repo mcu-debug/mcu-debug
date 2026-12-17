@@ -287,7 +287,7 @@ export class AICockpit extends ManagedTab {
             this.process = null;
             this.sessionState = "terminated";
             this.setInactive();
-            this.send(`Debug session ended with code ${code}\n`);
+            this.send(`CLI debugger exited with code ${code}\n`);
             this.postCockpitUiState();
         });
         this.process.on("error", (err) => {

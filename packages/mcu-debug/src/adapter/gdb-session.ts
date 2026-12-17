@@ -241,7 +241,7 @@ export class GDBDebugSession extends SeqDebugSession {
             setTimeout(() => {
                 this.sendResponse(response);
                 if (!this.restarting) {
-                    this.sendEvent(new TerminatedEvent());
+                    this.sendTerminatedEvent();
                 }
             }, 20);
         };
@@ -1744,7 +1744,7 @@ export class GDBDebugSession extends SeqDebugSession {
             this.serverSession.on("server-exited", (code, signal) => {
                 const msg = `GDB Server exited unexpectedly with code ${code} signal ${signal}`;
                 this.handleMsg(Stderr, msg + "\n");
-                this.sendEvent(new TerminatedEvent());
+                this.sendTerminatedEvent();
             });
             await this.serverSession.startServer(); // Can throw
         } catch (e) {
@@ -2043,7 +2043,16 @@ export class GDBDebugSession extends SeqDebugSession {
 
     quitEvent() {
         if (!this.restarting) {
+            this.sendTerminatedEvent();
+        }
+    }
+
+    private sentTerminatedEvent: boolean = false;
+    sendTerminatedEvent() {
+        if (!this.sentTerminatedEvent) {
+            this.handleMsg(Stderr, "mcu-debug: Debug session ended.\n");
             this.sendEvent(new TerminatedEvent());
+            this.sentTerminatedEvent = true;
         }
     }
 
