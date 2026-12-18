@@ -1,8 +1,9 @@
 version: 2
 
 updates:
-  # Root npm workspace: packages/shared, packages/mcu-debug, packages/mcu-debug-proxy
-  # (all share the root package-lock.json via npm workspaces).
+  # Root npm workspace: packages/shared, packages/mcu-debug, packages/mcu-debug-proxy,
+  # and packages/mcu-debug/src/webviews/cockpit (all share the root package-lock.json
+  # via npm workspaces).
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
@@ -18,23 +19,12 @@ updates:
           - "patch"
     # Major bumps are intentionally left out of the group above so they land as
     # individual PRs for manual review instead of being bundled in with safe ones.
-
-  # Cockpit webview: its own package.json/package-lock.json nested inside the
-  # root workspace. Grouping here matters more than elsewhere — ungrouped bumps
-  # of this subtree have previously left the nested lockfile out of sync.
-  - package-ecosystem: "npm"
-    directory: "/packages/mcu-debug/src/webviews/cockpit"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-    open-pull-requests-limit: 10
-    labels:
-      - "dependencies"
-    groups:
-      npm-cockpit-minor-patch:
-        update-types:
-          - "minor"
-          - "patch"
+    #
+    # The cockpit webview (packages/mcu-debug/src/webviews/cockpit) is an npm
+    # workspace member, not a separate ecosystem -- it's already covered here.
+    # It used to have its own package-lock.json and its own block in this file,
+    # which raced with this one and was the recurring cause of "lock file out
+    # of sync" CI failures. Don't reintroduce a directory entry for it.
 
   # Docusaurus site: separate package.json/package-lock.json, by far the
   # noisiest ecosystem (transitive deps of docusaurus itself).
