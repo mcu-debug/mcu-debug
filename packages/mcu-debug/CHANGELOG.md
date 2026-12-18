@@ -13,6 +13,7 @@
 - **Fixed**: Restored SWO startup callbacks (`serverLaunchStarted` / `serverLaunchCompleted`) and `ports-done` signaling for `servertype: "external"` (and `bmp`).
 - **Fixed**: QEMU default CPU (`"cortex-m3"`), Windows executable fallback (`qemu-system-arm.exe`), and explicit `127.0.0.1` GDB bind (`-gdb tcp:127.0.0.1:<port>`) so QEMU connects reliably via the Probe Agent without IPv6/firewall mismatches.
 - **Fixed**: `da_helper::disasm_worker` test now creates its output directory before writing so fresh clones and git worktrees pass `npm run test:rust`.
+- **Fined**: The CLI version was not doing all variable substitutions when one variable relied in another coming within settings. It was also ignoring system environment variables
 - **Docs**: Added *Under the Hood: Session Lifecycle & Command Hooks*, Windows Firewall notes for local & remote sessions, and an experimental/unsupported notice for `servertype: "bmp"`.
 
 ## [v0.2.1] - 2026-12-16

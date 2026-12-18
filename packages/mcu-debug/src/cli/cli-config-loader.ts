@@ -80,10 +80,6 @@ export class CLIConfigLoader {
             const configMsg = `Loaded configuration "${selectedConfig.name}"` + (args.json ? ` from ${args.json}` : "") + (this.forVscode ? " for VSCode" : " for CLI");
             this.logger.info(configMsg, { source: "DA" });
 
-            // if (selectedConfig.liveWatch?.enabled) {
-            //     this.logger.warn("Live watch is not supported in CLI mode. Disabling live watch.");
-            //     delete (selectedConfig as any).liveWatch;
-            // }
             if (selectedConfig.swoConfig?.enabled) {
                 this.logger.warn("SWO is not supported in CLI mode. Disabling SWO.");
                 delete (selectedConfig as any).swoConfig;
@@ -100,22 +96,24 @@ export class CLIConfigLoader {
             const provider = new CliConfigProvider(this.logger);
             const folder = selectedConfig.cwd || process.cwd();
             try {
+                // We first resolve the configuration unprocessed. We may get new/modified variables.
+                // We are following what VSCode does and it orders the resolution as following:
+                // 1. Resolve the configuration unprocessed.
+                // 2. Resolve the configuration with substituted variables.
                 let resolvedConfig = await provider.resolveDebugConfiguration(folder, selectedConfig);
                 if (resolvedConfig) {
-                    // Do all variable substitutions before resolving with substituted variables.
                     resolvedConfig = this.processVarSubstitutions(args, resolvedConfig, true);
                 }
                 if (resolvedConfig) {
                     resolvedConfig = await provider.resolveDebugConfigurationWithSubstitutedVariables(folder, resolvedConfig);
                 }
+                if (resolvedConfig) {
+                    // Don't think this needed but just in case new vars were added during resolution, process them again.
+                    // If the following line is removed, then the call to processVarSubstitutions above should not be silent.
+                    resolvedConfig = this.processVarSubstitutions(args, resolvedConfig, false);
+                }
                 if (!resolvedConfig) {
                     this.logger.error("Failed to resolve debug configuration.");
-                    return undefined;
-                }
-                // Don't think this needed but just in case new vars were added during resolution, process them again.
-                // If the following line is removed, then the call to processVarSubstitutions above should not be silent.
-                resolvedConfig = this.processVarSubstitutions(args, resolvedConfig, false);
-                if (!resolvedConfig) {
                     return undefined;
                 }
                 return resolvedConfig as ConfigurationArguments;

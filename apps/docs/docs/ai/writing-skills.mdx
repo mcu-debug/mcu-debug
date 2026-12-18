@@ -3,31 +3,56 @@ sidebar_position: 5
 title: Writing Skills and Prompts
 ---
 
-import CodeBlock from '@theme/CodeBlock';
-import MyMarkdownSource from '!!raw-loader!/mcu-debug-fw/SKILL.md';
+import CodeBlock from "@theme/CodeBlock";
+import MyMarkdownSource from "!!raw-loader!/mcu-debug-fw/SKILL.md";
 
 # Writing Skills and Prompts
 
 ## Overview
 
-A "skill" or "prompt" tells the AI how to use mcu-debug effectively. A well-written skill dramatically improves the AI's effectiveness as a debugging partner — it establishes protocol, sets expectations, and prevents common mistakes.
+An **Agent Skill** is a small Markdown file (`SKILL.md`, with a short YAML header) that teaches an AI coding agent _when_ and _how_ to use a tool. Instead of repeating the same debugging instructions in every chat, you install a skill once and the agent loads it automatically whenever you ask it to debug firmware.
 
-## Minimal Skill Template
+A well-written skill dramatically improves an AI's effectiveness as a debugging partner — it establishes how to drive `mcu-debug`, sets expectations for breakpoints and memory reads, and prevents common embedded debugging mistakes.
 
-:::warning
-This skill template is still in development and has not been tested. It is here conceptually and all the implementation is already there. However, details here may not be accurate.
+Most modern AI coding agents (GitHub Copilot, Claude Code, Codex, Cursor, Gemini CLI, Antigravity, and others) support the `SKILL.md` folder format. If your tool does not have a dedicated skills folder, you can still use the same Markdown content in its project instructions or prompt file.
+
+## Minimal Skill
+
+:::note[WIP]
+This skill is still under development. [Feedback welcome improving it.](https://github.com/mcu-debug/mcu-debug/issues)
 :::
 
-:::note
-Hardware-Specific Memory Accessibility
-
-While targets like STM32 generally allow live background memory reads seamlessly, others like PSoC (Infineon) hardware requires explicit GDB configuration to keep the bus open during active core execution. If your target gdb-server does not support standard non-stop/async execution out of the box, you must configure it via `postLaunchCommands` (see Troubleshooting below).
+:::note[Hardware-Specific Memory Accessibility]
+While targets like STM32 generally allow live background memory reads seamlessly, others like PSoC (Infineon) hardware require explicit GDB configuration to keep the bus open during active core execution. If your target gdb-server does not support standard non-stop/async execution out of the box, you must configure it via `postLaunchCommands` (see Troubleshooting below).
 :::
 
-For the frontmatter, you can put the entire `description` on one line if your agent/skill parser has trouble with a multi-line YAML string — but if you do, wrap it in single quotes. An unquoted YAML value ends at the first `: ` (colon-space), so an unquoted description containing a colon will fail to parse or be silently cut short. This is the single most common reason a skill "looks fine" but never loads.
+## Installation
 
-Save the template as `my-debug-skill/SKILL.md` (under `.claude/skills/` for Claude Code, `.github/skills` for GH Copilot). The `name` in the frontmatter must match the name of the parent directory to follow the [SKILL specification](https://agentskills.io/specification).
+The extension ships a ready-made skill in its install directory (you can also copy the full SKILL shown below):
 
-[Visit/Download our SKILLS from our Repo](https://github.com/mcu-debug/mcu-debug/tree/main/packages/mcu-debug/support/skills)
+```text
+~/.vscode/extensions/mcu-debug.mcu-debug-<version>/support/skills/mcu-debug-fw/
+```
+
+_(On Windows, look under `%USERPROFILE%\.vscode\extensions\...`; in a remote VS Code workspace such as WSL, Dev Container, or Remote-SSH, look under `~/.vscode-server/extensions/...`.)_
+
+Copy the entire `mcu-debug-fw` directory into the skills folder your AI agent reads — either inside your workspace root (for one project) or in your home directory (to make it available in every workspace):
+
+| Agent / Tool                                        | Project skills folder | Global (user) skills folder |
+| --------------------------------------------------- | --------------------- | --------------------------- |
+| Cross-agent convention (Antigravity, Codex, Gemini) | `.agents/skills/`     | `~/.agents/skills/`         |
+| GitHub Copilot                                      | `.github/skills/`     | `~/.copilot/skills/`        |
+| Claude Code                                         | `.claude/skills/`     | `~/.claude/skills/`         |
+| Cursor                                              | `.cursor/skills/`     | `~/.cursor/skills/`         |
+
+For example, for a project-level install, the resulting path should look like:
+
+```text
+<workspace-root>/<skills-folder>/mcu-debug-fw/SKILL.md
+```
+
+If you use another AI tool, check its documentation for where it discovers `SKILL.md` folders — or point its custom instructions / `AGENTS.md` file at a copy of `SKILL.md`.
+
+Once copied, the skill is yours: edit `mcu-debug-fw/SKILL.md` to tailor it to your board, toolchain, or firmware conventions. Updating the extension does not overwrite your copy, so re-copy it (and re-apply your edits) whenever you want the latest version.
 
 <CodeBlock language="markdown">{MyMarkdownSource}</CodeBlock>

@@ -2,15 +2,17 @@
 
 #### ⚠️︎ Preview software — you are an early adopter! Thanks
 
-> This release is a preview. Expect rough edges, expect things to change, and please [report what breaks](https://github.com/mcu-debug/mcu-debug/issues) — that feedback is the reason for shipping this early.
+> This is a preview release. Expect some rough edges, things to change, and please [report what breaks](https://github.com/mcu-debug/mcu-debug/issues) — that feedback is very much appreciated.
 
 **mcu-debug — Cortex-Debug, rethought for modern embedded** by the same author
 
 If you’ve been using Cortex-Debug, this will feel familiar — but it’s not just an update. **mcu-debug is a ground-up rebuild** to support how embedded development actually works today. MCU-Debug bridges the gap between your local hardware probes and your modern development environments.
 
-👉 [View a 3-Minute Interactive Intro & Architecture Deck](https://mcu-debug.github.io/mcu-debug/mcu_debug_slides.html)
-
+👉 [View a 3-Minute Interactive Intro & Architecture Deck](https://mcu-debug.github.io/mcu-debug/mcu_debug_slides.html)<br>
 👉 [Full documentation for MCU Debug Family](https://mcu-debug.github.io/mcu-debug/)
+> [!TIP]
+> Use our AI SKILL to have AI help you debug your FW - autonomously or with human in the loop
+> See: https://mcu-debug.github.io/mcu-debug/docs/ai/writing-skills
 
 ### What’s different?
 
