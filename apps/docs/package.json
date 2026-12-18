@@ -33,7 +33,7 @@
     "@docusaurus/types": "3.10.1",
     "@types/react": "^19.0.0",
     "raw-loader": "^4.0.2",
-    "typescript": "~6.0.2"
+    "typescript": "~6.0.3"
   },
   "browserslist": {
     "production": [
