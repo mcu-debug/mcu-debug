@@ -5,7 +5,7 @@ edition = "2021"
 
 [dependencies]
 # For ELF/Binary parsing
-object = { version = "0.40", features = ["read", "compression"] }
+object = { version = "0.41", features = ["read", "compression"] }
 # The DWARF powerhouse
 gimli = "0.34"
 # For ultra-fast address range lookups
