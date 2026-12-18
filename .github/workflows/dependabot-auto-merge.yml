@@ -1,0 +1,45 @@
+# This workflow uses the dependabot/fetch-metadata action, which is not
+# certified by GitHub. It is provided by a third party and governed by
+# separate terms of service, privacy policy, and support documentation:
+# https://github.com/dependabot/fetch-metadata
+name: Dependabot auto-merge
+
+# Must be pull_request_target, not pull_request: workflows triggered by
+# Dependabot on the plain pull_request event get a read-only GITHUB_TOKEN
+# (see https://github.com/dependabot/fetch-metadata#readme), which cannot
+# enable auto-merge or add labels. pull_request_target gets a writable
+# token. This workflow never checks out PR code, so it's safe to use here.
+on: pull_request_target
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  dependabot:
+    runs-on: ubuntu-latest
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.repository == 'mcu-debug/mcu-debug'
+    steps:
+      - name: Dependabot metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@v3
+
+      # Minor/patch updates: queue auto-merge. This only actually merges once
+      # the required "rust"/"ts" status checks pass, per branch protection on
+      # main - it does not bypass CI.
+      - name: Auto-merge minor/patch updates
+        if: ${{ steps.metadata.outputs.update-type == 'version-update:semver-minor' || steps.metadata.outputs.update-type == 'version-update:semver-patch' }}
+        run: gh pr merge --auto --squash "$PR_URL"
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        continue-on-error: true # no-op if auto-merge was already queued on a prior push to this PR
+
+      # Major updates: never auto-merge. Label them so they're easy to find
+      # and don't get missed among the minor/patch PRs that merge themselves.
+      - name: Flag major updates for manual review
+        if: ${{ steps.metadata.outputs.update-type == 'version-update:semver-major' }}
+        run: gh pr edit "$PR_URL" --add-label "major-update"
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

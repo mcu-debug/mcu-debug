@@ -1,0 +1,83 @@
+version: 2
+
+updates:
+  # Root npm workspace: packages/shared, packages/mcu-debug, packages/mcu-debug-proxy
+  # (all share the root package-lock.json via npm workspaces).
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+    groups:
+      npm-root-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
+    # Major bumps are intentionally left out of the group above so they land as
+    # individual PRs for manual review instead of being bundled in with safe ones.
+
+  # Cockpit webview: its own package.json/package-lock.json nested inside the
+  # root workspace. Grouping here matters more than elsewhere — ungrouped bumps
+  # of this subtree have previously left the nested lockfile out of sync.
+  - package-ecosystem: "npm"
+    directory: "/packages/mcu-debug/src/webviews/cockpit"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+    groups:
+      npm-cockpit-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
+  # Docusaurus site: separate package.json/package-lock.json, by far the
+  # noisiest ecosystem (transitive deps of docusaurus itself).
+  - package-ecosystem: "npm"
+    directory: "/apps/docs"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+    groups:
+      npm-docs-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
+  # Rust crate (mcu-debug-agent): da_helper + proxy_helper subcommands.
+  - package-ecosystem: "cargo"
+    directory: "/packages/mcu-debug-agent"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+    groups:
+      cargo-agent-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
+  # GitHub Actions workflow dependencies (action versions in .github/workflows).
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    labels:
+      - "dependencies"
+      - "ci"
+    groups:
+      github-actions-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
