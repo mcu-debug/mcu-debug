@@ -129,7 +129,7 @@ MCU-Debug is vendor-agnostic and includes built-in configurations for:
 Install **MCU-Debug** from the VS Code Marketplace or Open VSX.
 
 ### 2. Configure your target
-Use your existing `cortex-debug` configurations. For example:
+Use your existing `cortex-debug` configurations and simply change the `"type"` to `"mcu-debug"` instead of `"cortex-debug"`. Most configurations will work out of the box. See `"mcu-debug"` vs `"cortex-debug"` in the following example:
 
 ```json
 {
@@ -154,11 +154,16 @@ Use your existing `cortex-debug` configurations. For example:
       "configFiles": [
         "interface/stlink.cfg",
         "target/stm32f1x.cfg"
-      ]
+      ],
+      "debugFlags": {
+        "gdbTraces": false    // Default to false to keep the UI clean. Enable for detailed GDB traces.
+      }
     }
   ]
 }
 ```
+
+Note: "showDevDebugOutput" is now "debugFlags" for more fine grain control
 
 ### 3. Remote/WSL/Docker Setup (Optional)
 To use remote debugging, simply define a `hostConfig` inside your launch configuration:

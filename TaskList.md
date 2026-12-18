@@ -41,7 +41,7 @@ Following are listed in no particular order. They are grouped by functionality.
 - [ ] `New`: Rust Language support (debug works, but some things in Variable window could be better)
 - [ ] General
    - [ ] `New:` Source Maps
-   - [ ] `New:` Telemetry
+   - [x] `New:` Telemetry
 - [x] Execution
   - [x] Pause
   - [x] Continue
@@ -52,8 +52,8 @@ Following are listed in no particular order. They are grouped by functionality.
   - [x] File:line breakpoints
   - [x] Function breakpoints
   - [x] Data breakpoints
-    - [ ] Support a constant.
-    - [ ] A general expression that may not be a variable
+  - [ ] Support a constant.
+  - [ ] A general expression that may not be a variable
   - [ ] Logpoints
 - [x] LiveWatch. This is a push/streaming design vs a pull design in Cortex-Debug
   - [x] Streaming Live Watch
@@ -66,7 +66,7 @@ Following are listed in no particular order. They are grouped by functionality.
   - [x] Instruction breakpoints
 - [x] **Multi-core orchestration**
 - [x] **Remote Gdb-server support. New design, new feature. Better support for containers, wsl, remote labs**
-  - [x] Docker devcontainers
+  - [x] Devcontainers
   - [x] ssh to any host (no VSCode needed)
   - [x] ssh built into VSCode (SSH - Remote)
   - [x] WSL mirrored mode
@@ -90,7 +90,7 @@ Following are listed in no particular order. They are grouped by functionality.
  - [ ] Test with Xtensa
 
 Other Extensions: Should work, but they may have to be updated adding mcu-debug as a first class citizen, testing failure conditions
- - [ ] Memory View Compatibility. Especially in failure conditions
+ - [x] Memory View Compatibility. Especially in failure conditions
    - [ ] See if Memory view can be dynamic (update without pausing)
  - [x] Peripheral View Compatibility
  - [ ] RTOS View Compatibility
