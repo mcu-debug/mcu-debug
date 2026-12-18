@@ -18,7 +18,7 @@ import * as os from "os";
 import path from "path";
 import * as winston from "winston";
 import JSONC from "jsonc-simple-parser";
-import { ConfigurationArguments, mapConfigStrings, substituteEnvVarsInConfig } from "../adapter/servers/common";
+import { ConfigurationArguments, mapConfigStrings, substituteProcessEnvVars, substituteEnvVarsInConfig } from "../adapter/servers/common";
 import { McuDebugConfigurationProviderBase } from "../common/config-provider";
 import { processVarSubstitution } from "../adapter/servers/common";
 import { getHostAdapter } from "../common/host-adapter";
@@ -79,8 +79,6 @@ export class CLIConfigLoader {
 
             const configMsg = `Loaded configuration "${selectedConfig.name}"` + (args.json ? ` from ${args.json}` : "") + (this.forVscode ? " for VSCode" : " for CLI");
             this.logger.info(configMsg, { source: "DA" });
-            // selectedConfig.debugFlags = undefined as any; // TODO: Remove this line after testing normal flow
-            this.logger.warn("Testing warning: This is a test warning message to demonstrate the warning display in CLI mode.");
 
             // if (selectedConfig.liveWatch?.enabled) {
             //     this.logger.warn("Live watch is not supported in CLI mode. Disabling live watch.");
@@ -99,11 +97,14 @@ export class CLIConfigLoader {
                 delete (selectedConfig as any).graphConfig;
             }
 
-            const processedConfig = this.processVarSubstitutions(args, selectedConfig);
             const provider = new CliConfigProvider(this.logger);
             const folder = selectedConfig.cwd || process.cwd();
             try {
-                let resolvedConfig = await provider.resolveDebugConfiguration(folder, processedConfig);
+                let resolvedConfig = await provider.resolveDebugConfiguration(folder, selectedConfig);
+                if (resolvedConfig) {
+                    // Do all variable substitutions before resolving with substituted variables.
+                    resolvedConfig = this.processVarSubstitutions(args, resolvedConfig, true);
+                }
                 if (resolvedConfig) {
                     resolvedConfig = await provider.resolveDebugConfigurationWithSubstitutedVariables(folder, resolvedConfig);
                 }
@@ -111,9 +112,12 @@ export class CLIConfigLoader {
                     this.logger.error("Failed to resolve debug configuration.");
                     return undefined;
                 }
-                // During resolution, it is possible some new variables were introduced that need substitution. They
-                // can be introduced for server specific paths done in resolveDebugConfigurationWithSubstitutedVariables()
-                resolvedConfig = this.processVarSubstitutions(args, resolvedConfig);
+                // Don't think this needed but just in case new vars were added during resolution, process them again.
+                // If the following line is removed, then the call to processVarSubstitutions above should not be silent.
+                resolvedConfig = this.processVarSubstitutions(args, resolvedConfig, false);
+                if (!resolvedConfig) {
+                    return undefined;
+                }
                 return resolvedConfig as ConfigurationArguments;
             } catch (error) {
                 this.logger.error("Error in resolving debug configuration: " + (error instanceof Error ? error.message : String(error)));
@@ -215,7 +219,7 @@ export class CLIConfigLoader {
     // referencing between variables but would also be more complex and could potentially lead to circular
     // references. For now, we'll keep it as two passes since it's simpler and meets our current needs, but we
     // can consider changing it in the future if we find that users want more flexibility in variable referencing.
-    private processVarSubstitutions(args: ConfigLoaderArgs, config: any): any {
+    private processVarSubstitutions(args: ConfigLoaderArgs, config: any, silent: boolean): any {
         const builtins = Object.assign({}, args.builtins || CLIConfigLoader.gatherBuiltins()); // Make a copy.
         // This is a special built-in variable that we want to make available for substitution because we allow that in rttConfig
         builtins.executable = config.executable ?? "";
@@ -231,7 +235,9 @@ export class CLIConfigLoader {
                 builtins,
                 "",
                 (msg) => {
-                    this.logger.warn(`In built-in variable substitution for ${fileName}: ${msg}`);
+                    if (!silent) {
+                        this.logger.warn(`In built-in variable substitution for ${fileName}: ${msg}`);
+                    }
                 },
                 "none",
             ),
@@ -240,21 +246,31 @@ export class CLIConfigLoader {
         config = this.processConfigVars(config);
         try {
             config = substituteEnvVarsInConfig(config, (msg) => {
-                this.logger.warn(`In environment variable substitution for ${fileName}: ${msg}`);
+                if (!silent) {
+                    this.logger.warn(`In environment variable substitution for ${fileName}: ${msg}`);
+                }
             }) as any;
-            // Now detect all variables that have not been substituted and warn about them since that likely
-            // indicates a mistake in the launch.json. We allow unsubstituted variables to remain since some
-            // of them might be intended to be substituted later by the debug adapter or by the user during
-            // the debug session, but we want to warn about any that look like they should have been substituted
-            // but weren't.
-            const substitutedContent = JSON.stringify(config);
-            const varRegex = /\$\{[^\}]+\}/g;
-            const unsubstitutedVars = substitutedContent.match(varRegex);
-            if (unsubstitutedVars) {
-                const uniqueVars = Array.from(new Set(unsubstitutedVars));
-                this.logger.warn(
-                    `The following variables in configuration '${config.name}' from '${fileName}' were not substituted. This may indicate a mistake in the launch.json if these variables were intended to be substituted at this stage. If these variables are intended to be substituted later by the debug adapter or by the user during the debug session, then you can ignore this warning. Unsubstituted variables: ${uniqueVars.join(", ")}`,
-                );
+            // Finally, perform environment variable substitution using the current process environment.
+            config = substituteProcessEnvVars(config, (msg) => {
+                if (!silent) {
+                    this.logger.warn(`In environment variable substitution for ${fileName}: ${msg}`);
+                }
+            });
+            if (!silent) {
+                // Now detect all variables that have not been substituted and warn about them since that likely
+                // indicates a mistake in the launch.json. We allow unsubstituted variables to remain since some
+                // of them might be intended to be substituted later by the debug adapter or by the user during
+                // the debug session, but we want to warn about any that look like they should have been substituted
+                // but weren't.
+                const substitutedContent = JSON.stringify(config);
+                const varRegex = /\$\{[^\}]+\}/g;
+                const unsubstitutedVars = substitutedContent.match(varRegex);
+                if (unsubstitutedVars) {
+                    const uniqueVars = Array.from(new Set(unsubstitutedVars));
+                    if (!silent) {
+                        this.logger.warn(`The following variables in configuration '${config.name}' from '${fileName}' were not substituted: ${uniqueVars.join(", ")}`);
+                    }
+                }
             }
             return config;
         } catch (error) {
@@ -289,18 +305,19 @@ export class CliConfigProvider extends McuDebugConfigurationProviderBase {
 
     override async resolveDebugConfiguration(folder: string, _config: any): Promise<any> {
         let config = _config as ConfigurationArguments;
-        // We already processed env vars and config vars in loadConfiguration, so we can skip that here.
-        const saveEnv = config.env;
-        const saveEnvFile = config.envFile;
-        config.env = undefined;
-        config.envFile = undefined;
-
         try {
+            // This is done before any variable substitutions occur
             config = (await super.resolveDebugConfiguration(folder, config)) as ConfigurationArguments;
         } catch (error) {
             this.logger.error("Error in resolveDebugConfiguration: " + (error instanceof Error ? error.message : String(error)));
             return undefined;
         }
+        return config;
+    }
+
+    override async resolveDebugConfigurationWithSubstitutedVariables(folder: string, _config: any): Promise<any> {
+        let config = _config as ConfigurationArguments;
+
         try {
             config = (await super.resolveDebugConfigurationWithSubstitutedVariables(folder, config)) as ConfigurationArguments;
         } catch (error) {
@@ -311,13 +328,6 @@ export class CliConfigProvider extends McuDebugConfigurationProviderBase {
             this.logger.error("resolveDebugConfiguration returned undefined.");
             return undefined;
         }
-
-        config.env = saveEnv;
-        config.envFile = saveEnvFile;
         return config;
-    }
-
-    override resolveDebugConfigurationWithSubstitutedVariables(folder: string, config: any): any {
-        return super.resolveDebugConfigurationWithSubstitutedVariables(folder, config);
     }
 }

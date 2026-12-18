@@ -14,6 +14,8 @@ import {
     HostConfig,
     RttEngine,
     resolveRttEngine,
+    mapConfigStrings,
+    processVarSubstitution,
 } from "../adapter/servers/common";
 import { IHostAdapter } from "./host-adapter";
 import { logger } from "./logger";
@@ -80,6 +82,7 @@ export class McuDebugConfigurationProviderBase {
         config = substituteEnvVarsInConfig(config, (msg) => {
             errs.push(msg);
         });
+
         if (errs.length > 0) {
             this.hostAdapter.showError("Errors in environment variable substitution from env or envFile:\n" + errs.join("\n"));
             return undefined;

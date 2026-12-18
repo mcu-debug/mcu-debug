@@ -228,10 +228,11 @@ export class CliAdapter implements IHostAdapter {
                 // Replace any variable that is referenced in the configuration with a value from the previous
                 // settings -- in the parsed values, not the file's text, where the escape rules mangled JSON's
                 // own escapes (a Windows path `C:\\tools` came back with a tab in it).
+                const allSettings = { ...this.settings, ...newSettings }; // Use both new and old settings for variable substitution
                 newSettings = mapConfigStrings(newSettings, (str) =>
                     processVarSubstitution(
                         str,
-                        this.settings,
+                        allSettings,
                         "config:",
                         (msg) => {
                             logger.warn(`In config: variable substitution for ${file}: ${msg}`);
@@ -239,7 +240,7 @@ export class CliAdapter implements IHostAdapter {
                         "none",
                     ),
                 );
-                // Merge the old and new settings
+                // Merge the old and processed new settings
                 this.settings = { ...this.settings, ...newSettings };
             } else if (file !== settingsFiles[0]) {
                 // Don't warn about the default settings file if it doesn't exist

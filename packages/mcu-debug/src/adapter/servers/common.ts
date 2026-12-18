@@ -1926,6 +1926,17 @@ export function processEnvForConfig(args: ConfigurationArguments, errFn?: (msg: 
     return env;
 }
 
+export function substituteProcessEnvVars(config: any, errFn?: (msg: string) => void): any {
+    const env: { [key: string]: string } = {}; // Initialize an empty environment map
+    Object.entries(process.env).forEach(([key, value]) => {
+        if (value !== undefined) {
+            env[key] = value;
+        }
+    });
+    config = mapConfigStrings(config, (str) => processVarSubstitution(str, env, "env:", errFn, "none"));
+    return config;
+}
+
 export function substituteEnvVarsInConfig(args: any, errFn?: (msg: string) => void): any {
     if (!args || typeof args !== "object") {
         return args;
