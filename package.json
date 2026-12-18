@@ -39,12 +39,12 @@
     "release": "node scripts/prepare-release.js"
   },
   "devDependencies": {
-    "esbuild": "^0.28.0",
+    "esbuild": "^0.28.2",
     "typescript": "6.0.3",
     "typescript-strict-plugin": "^2.4.4"
   },
   "dependencies": {
-    "@vscode/codicons": "^0.0.44",
+    "@vscode/codicons": "^0.0.45",
     "@vscode/vsce": "^4.1.1",
     "fast-uri": "^3.1.9"
   }
