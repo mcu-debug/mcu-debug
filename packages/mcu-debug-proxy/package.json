@@ -63,7 +63,7 @@
     "@types/hasbin": "^1.2.2",
     "@types/node": "^25.0.3",
     "@types/tmp": "^0.2.6",
-    "@types/vscode": "^1.150.0",
+    "@types/vscode": "^1.107.0",
     "@vscode/debugadapter": "^1.68.0",
     "@vscode/debugprotocol": "^1.68.0",
     "@vscode/extension-telemetry": "^1.2.0",
