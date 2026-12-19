@@ -5,18 +5,19 @@ This file captures architectural facts that are not obvious from reading the cod
 ---
 
 ## Git and Code Changes
+
 - NEVER execute a git commit or push changes to a remote repository automatically.
 - Always provide a code summary and wait for explicit confirmation before committing.
 - Commit messages must be strictly concise (one-line summaries) using Conventional Commits. No paragraphs or conversational filler.
 
 ## Key Reference Documents
 
-| Document                                                       | What it covers                                                                                                    |
-| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| [docs-internal/Proxy-Plan.md](docs-internal/Proxy-Plan.md)                   | Definitive topology for remote probe support — two scenarios, terminology, Funnel Protocol                         |
-| [docs-internal/Proxy-Versioning-Plan.md](docs-internal/Proxy-Versioning-Plan.md) | Pure-TS `mcu-debug-proxy` architecture, remote-to-UI agent provisioning, and decoupled versioning/release flow |
-| [docs-internal/ARCHITECTURE.md](docs-internal/ARCHITECTURE.md) | High-level architecture; may have drifted from current implementation in details, but the overall arch is correct |
-| [docs/rtt.md](docs/rtt.md)                                     | RTT implementation — this project's approach is a superset of the standard gdb-server model                       |
+| Document                                                                         | What it covers                                                                                                    |
+| -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| [docs-internal/Proxy-Plan.md](docs-internal/Proxy-Plan.md)                       | Definitive topology for remote probe support — two scenarios, terminology, Funnel Protocol                        |
+| [docs-internal/Proxy-Versioning-Plan.md](docs-internal/Proxy-Versioning-Plan.md) | Pure-TS `mcu-debug-proxy` architecture, remote-to-UI agent provisioning, and decoupled versioning/release flow    |
+| [docs-internal/ARCHITECTURE.md](docs-internal/ARCHITECTURE.md)                   | High-level architecture; may have drifted from current implementation in details, but the overall arch is correct |
+| [docs/rtt.md](docs/rtt.md)                                                       | RTT implementation — this project's approach is a superset of the standard gdb-server model                       |
 
 ---
 
@@ -52,12 +53,14 @@ The `mcu-debug-agent` binary is a single Rust binary with subcommands (`da-helpe
 There are two distinct scenarios. See [Proxy-Plan.md](docs-internal/Proxy-Plan.md) for full detail.
 
 **Topology A — VS Code Remote (WSL / Dev Container)**
+
 - DA runs inside WSL or a container; probe is on the host machine.
 - The `mcu-debug` **UI extension** (not the DA) runs on the host and spawns the Probe Agent.
 - DA reaches the Probe Agent via `127.0.0.1` (WSL mirrored mode) or `host.docker.internal`.
 - This is the `type: "auto"` case in config.
 
 **Topology B — LAB (physically separate machine)**
+
 - DA and all tooling run on the engineer's machine; probe is on a lab server.
 - An SSH tunnel (`ssh -L`) is established by the UI extension.
 - The DA sees "ghost ports" on `127.0.0.1` that tunnel through to the lab server's Probe Agent.
@@ -100,10 +103,10 @@ Transports are registered by each entry point (CLI adds `Console`+`File`; VS Cod
 
 | Directory   | May use `vscode.`? | May import from `frontend/`? | Uses `IHostAdapter`? |
 | ----------- | ------------------ | ---------------------------- | -------------------- |
-| `frontend/` | ✅ yes              | ✅ yes (it IS frontend)       | Implements it        |
-| `common/`   | ❌ no               | ❌ no                         | Calls it             |
-| `adapter/`  | ❌ no               | ❌ no                         | ❌ no (DAP only)      |
-| `cli/`      | ❌ no               | ❌ no                         | Implements it        |
+| `frontend/` | ✅ yes             | ✅ yes (it IS frontend)      | Implements it        |
+| `common/`   | ❌ no              | ❌ no                        | Calls it             |
+| `adapter/`  | ❌ no              | ❌ no                        | ❌ no (DAP only)     |
+| `cli/`      | ❌ no              | ❌ no                        | Implements it        |
 
 ---
 
@@ -112,10 +115,12 @@ Transports are registered by each entry point (CLI adds `Console`+`File`; VS Cod
 This project supports RTT in two ways. Most other debuggers only support the first.
 
 **Standard mode (gdb-server TCP)**
+
 - gdb-server (OpenOCD, JLink, etc.) handles RTT polling and exposes TCP ports.
 - Limitations: JLink allows only one channel; OpenOCD requires manual polling or a breakpoint to start RTT.
 
 **Alternate mode (GDB memory I/O)**
+
 - The DA uses GDB to directly read/write the RTT control block in target memory.
 - Bypasses the gdb-server for RTT data entirely.
 - Supports up to 16 bidirectional RTT channels.
@@ -151,13 +156,13 @@ The `mcu-debug-agent` binary is built only into `packages/mcu-debug/bin/` (gitig
 
 ## Building
 
-| What                   | command                  |
-| ---------------------- | ------------------------- |
-| Rust only build (dev)  | npm run build:rust:dev   |
-| Rust only build (prod) | npm run build:rust:prod  |
-| Build all (dev)        | npm run compile          |
-| Build all (prod)       | npm run build            |
-| Package both VSIXs     | npm run package          |
+| What                   | command                 |
+| ---------------------- | ----------------------- |
+| Rust only build (dev)  | npm run build:rust:dev  |
+| Rust only build (prod) | npm run build:rust:prod |
+| Build all (dev)        | npm run compile         |
+| Build all (prod)       | npm run build           |
+| Package both VSIXs     | npm run package         |
 
 The words mean the same thing in every package:
 
@@ -182,6 +187,27 @@ they regenerate the ts-rs TypeScript bindings, **format them with prettier**, th
 manifest generation, the cockpit webview, esbuild bundling of the extension — and is much
 heavier than a Rust-only build. Reach for `npm run build:rust:dev`/`build:rust:prod` instead
 when you only touched Rust code.
+
+### Production Rust builds run all targets in parallel
+
+`build-binaries.sh prod` builds every target (darwin arm64/x64, linux musl arm64/x64, win32 x64)
+**concurrently**. The release profile is fat LTO with `codegen-units = 1`, so each target spends
+~30 s in a single-threaded LTO/link phase even after a one-line change; serially that was ~170 s,
+in parallel it is ~40 s on an Apple-silicon laptop (fans audible, performance cores saturated — expected).
+
+- **Each target has its own target dir** — native ones under `packages/mcu-debug-agent/target/prod/<triple>`,
+  `cross` ones under `target-cross/<triple>`. This is required, not tidiness: cargo locks a target dir for
+  the whole build, so targets sharing `target/` would queue behind each other. Do not "simplify" native
+  targets back onto a shared `target/`. The first build after a `cargo clean` compiles dependencies once
+  per target (~95 s cold); after that each dir is incremental.
+- **Output** goes to per-target logs in `target/prod/logs/<triple>.log`; the console shows only
+  start/finish lines with each target's own build time. On failure, every target still runs to
+  completion, each failing target's log tail is printed, successful targets are still copied to
+  `packages/mcu-debug/bin/`, and the script exits 1 — do not package that tree.
+- **`MDBG_PROD_SERIAL=1`** restores one-at-a-time builds with live cargo output (small machines,
+  on battery, or to watch a single build).
+- The script must stay **bash 3.2-compatible**: `build-rust.js` runs `bash` from `PATH`, which on
+  macOS is `/bin/bash` 3.2 — no `wait -n`, no associative arrays.
 
 **How to apply:** When Rust structs change, run `npm run build:rust:dev` or **`npm run test:rust`**
 (not bare `cargo test`) to update the generated TS files in `packages/shared`.
@@ -264,7 +290,7 @@ reason, and an AI agent matching on the documented `Reason - ` never matched.
 
 - Never make a human-readable string the contract. If a consumer needs a value, pass it as
   structured data alongside the text. `setState()` is the pattern: it logs `infoMsg` for humans
-  *and* `status`/`reason` as winston meta, which `format.json()` emits as top-level fields on the
+  _and_ `status`/`reason` as winston meta, which `format.json()` emits as top-level fields on the
   log line. Only `isConsole`/`color`/`skipConsole` are stripped before serialization, so any other
   meta key survives to consumers.
 - Where a literal genuinely is a protocol token (a prefix, a delimiter, a sentinel), keep it
@@ -334,8 +360,8 @@ The generated files are checked in, marked DO NOT EDIT, and strict-type-checked.
 and regenerate; never patch them.
 
 **One thing generation cannot express.** A `#[serde(default)]` Rust field becomes a **required**
-TS field, because the generated type describes what the current Rust *emits*. That is not the
-same as what every peer *sends*: a long-lived process can be answering from an older build — the
+TS field, because the generated type describes what the current Rust _emits_. That is not the
+same as what every peer _sends_: a long-lived process can be answering from an older build — the
 Probe Agent does exactly this while draining during a handover — and `serde(default)` is what
 keeps such a reply parsing at all. Where a message can arrive from an older version, read it
 defensively (`x.exe?.field`) despite the type, and say so in a comment. The type states the

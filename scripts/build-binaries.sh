@@ -416,18 +416,38 @@ if [[ "$mode" == "prod" ]]; then
 
   # Deliberately no `stop_running_proxies` -- see the note in the dev branch above.
 
+  # Targets build IN PARALLEL. The release profile is fat LTO with codegen-units = 1, so each
+  # target spends most of its time in a single-threaded LTO/link phase (~30 s apiece on an
+  # Apple-silicon laptop); run one after another that left most cores idle. Each target writes
+  # its own log, so five cargo outputs don't interleave. Set MDBG_PROD_SERIAL=1 to build one at
+  # a time instead (e.g. on a small machine, or to watch a single build's output live).
+  #
+  # Every target needs its OWN --target-dir: cargo locks a target dir for the whole build
+  # ("Blocking waiting for file lock on build directory"), so targets sharing `target/` would
+  # just queue behind each other. The first parallel build therefore compiles dependencies once
+  # per target; after that each dir is incremental.
+  #
+  # Written for bash 3.2 (macOS /bin/bash): indexed arrays and plain `wait <pid>` only.
+  log_dir="target/prod/logs"
+  mkdir -p "$log_dir"
+
+  # Sequential preparation: concurrent `rustup target add` calls can trip over each other.
+  start=$SECONDS
+  pids=()
+  descs=()
+  logs=()
+  artifacts=()
+  dests=()
   for entry in "${targets[@]}"; do
     IFS='|' read -r platform triple ext method <<< "$entry"
-    printf "\nBuilding target: %s (platform: %s, via: %s)\n" "$triple" "$platform" "$method"
 
     if [[ "$method" == "native" ]]; then
-      # Ensure rustup target is installed
       if ! rustup target list --installed | grep -q "^${triple}$"; then
         echo "Adding rust target: $triple"
         rustup target add "$triple" || true
       fi
-      build_cmd=(cargo build --release --bin "$BIN_NAME" --target "$triple")
-      target_dir="target"
+      target_dir="target/prod/$triple"
+      build_cmd=(cargo build --release --bin "$BIN_NAME" --target "$triple" --target-dir "$target_dir")
     else
       # Each cross target gets its own --target-dir. cross's per-triple
       # container images aren't ABI-compatible with each other, but the
@@ -440,22 +460,90 @@ if [[ "$mode" == "prod" ]]; then
       build_cmd=(cross build --release --bin "$BIN_NAME" --target "$triple" --target-dir "$target_dir")
     fi
 
-    if "${build_cmd[@]}"; then
-      artifact="$target_dir/$triple/release/$BIN_NAME$ext"
-      dest_dir="$BINDIR/$platform"
-      dest_name="$BIN_NAME$ext"
-      if [[ -f "$artifact" ]]; then
-        copy_artifact "$artifact" "$dest_dir" "$dest_name" || true
+    log="$log_dir/$triple.log"
+    descs+=("$triple (platform: $platform, via: $method)")
+    logs+=("$log")
+    artifacts+=("$target_dir/$triple/release/$BIN_NAME$ext")
+    dests+=("$platform|$BIN_NAME$ext")
+
+    if [[ "${MDBG_PROD_SERIAL:-}" == "1" ]]; then
+      printf "\nBuilding target: %s\n" "${descs[${#descs[@]}-1]}"
+      # Live output, and a copy in the log so the summary below works the same way.
+      if "${build_cmd[@]}" 2>&1 | tee "$log"; then
+        pids+=("ok")
       else
-        echo "Expected artifact not found: $artifact"
+        pids+=("failed")
       fi
     else
-      echo "build failed for $triple (via $method) — aborting."
-      exit 1
+      echo "Started: ${descs[${#descs[@]}-1]}  -> log: $RUST_DIR/$log"
+      # The subshell times its own build: the wait loop below reaps targets in list order, not
+      # completion order, so it can't tell how long any single one took.
+      (
+        t0=$SECONDS
+        if "${build_cmd[@]}"; then rc=0; else rc=$?; fi
+        echo "[build took $(( SECONDS - t0 ))s]"
+        exit $rc
+      ) >"$log" 2>&1 &
+      pids+=("$!")
     fi
   done
 
-  echo "Production build done. Binaries under: $BINDIR"
+  # Ctrl-C (or a kill) while waiting must not leave cargo builds running in the background.
+  # Each pid is the timing subshell; cargo/cross is its child, so stop the children first.
+  # (A terminal Ctrl-C already reaches them through the process group; this covers `kill`.)
+  function kill_builds() {
+    local p
+    for p in "${pids[@]}"; do
+      if [[ "$p" =~ ^[0-9]+$ ]]; then
+        pkill -TERM -P "$p" 2>/dev/null || true
+        kill "$p" 2>/dev/null || true
+      fi
+    done
+  }
+  trap 'echo; echo "Interrupted -- stopping target builds"; kill_builds; exit 130' INT TERM
+
+  # Wait for every build, even after a failure, so none is left running and every failure is
+  # reported in one go. `wait` runs inside `if` so a failure doesn't trip `set -e`.
+  failed=0
+  for i in "${!pids[@]}"; do
+    p="${pids[$i]}"
+    status=0
+    if [[ "$p" == "ok" ]]; then
+      status=0
+    elif [[ "$p" == "failed" ]]; then
+      status=1
+    elif ! wait "$p"; then
+      status=1
+    fi
+
+    if [[ $status -eq 0 ]]; then
+      took="$(grep -o 'build took [0-9]*s' "${logs[$i]}" 2>/dev/null | tail -n 1 || true)"
+      echo "Finished: ${descs[$i]}${took:+  ($took)}"
+      IFS='|' read -r platform dest_name <<< "${dests[$i]}"
+      if [[ -f "${artifacts[$i]}" ]]; then
+        copy_artifact "${artifacts[$i]}" "$BINDIR/$platform" "$dest_name" || true
+      else
+        echo "Expected artifact not found: ${artifacts[$i]}"
+        failed=1
+      fi
+    else
+      failed=1
+      echo ""
+      echo "==== build FAILED: ${descs[$i]} -- last 40 lines of ${logs[$i]} ===="
+      tail -n 40 "${logs[$i]}" || true
+      echo "==== end of ${logs[$i]} ===="
+    fi
+  done
+  trap - INT TERM
+
+  if [[ $failed -ne 0 ]]; then
+    echo ""
+    echo "Production build FAILED for one or more targets (full logs under $RUST_DIR/$log_dir)."
+    echo "Binaries for the targets that succeeded were still copied; do not package this tree."
+    exit 1
+  fi
+
+  echo "Production build done in $(( SECONDS - start ))s. Binaries under: $BINDIR"
   exit 0
 fi
 
