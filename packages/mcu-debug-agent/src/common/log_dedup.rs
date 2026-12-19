@@ -22,7 +22,6 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Local};
 use flexi_logger::filter::{LogLineFilter, LogLineWriter};
 use flexi_logger::DeferredNow;
 use log::{Level, Record};
@@ -61,7 +60,7 @@ struct Run {
     extra: u64,
     first_at: Instant,
     last_at: Instant,
-    last_wall: DateTime<Local>,
+    last_wall: jiff::ZonedDateTime,
 }
 
 /// Collapses consecutive identical log messages. See the module documentation.
@@ -113,7 +112,7 @@ impl DedupFilter {
             run.extra,
             if run.extra == 1 { "" } else { "s" },
             Self::span(run.last_at.duration_since(run.first_at)),
-            run.last_wall.format("%H:%M:%S%.3f"),
+            run.last_wall.strftime("%H:%M:%S%.3f"),
         );
         out.write(
             now,
@@ -144,7 +143,7 @@ impl LogLineFilter for DedupFilter {
             line: record.line(),
             message: record.args().to_string(),
         };
-        let wall = *now.now();
+        let wall = now.now().clone();
         let mut guard = self.run.lock_recover();
 
         if let Some(run) = guard.as_mut() {
