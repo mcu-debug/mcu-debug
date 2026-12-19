@@ -49,6 +49,7 @@ export function startMock() {
             label: "ttyUSB0",
             direction: "both",
             state: { kind: "active" },
+            placeholderText: "Enter input for serial port /dev/ttyUSB0",
         },
     });
 
@@ -60,6 +61,7 @@ export function startMock() {
             label: "COM3",
             direction: "both",
             state: { kind: "active" },
+            placeholderText: "Enter input for serial port COM3",
         },
     });
 
@@ -71,6 +73,7 @@ export function startMock() {
             label: "RTT#0",
             direction: "rx",
             state: { kind: "active" },
+            placeholderText: "Enter input for rtt",
         },
     });
 
@@ -81,6 +84,7 @@ export function startMock() {
             kind: "cockpit",
             label: "Glass Cockpit",
             state: { kind: "active" },
+            placeholderText: "Enter GDB command or press F1 for help",
         },
     });
 

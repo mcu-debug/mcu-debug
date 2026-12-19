@@ -77,6 +77,11 @@ jobs:
       - name: Shared Package Boundary + Type Check
         run: npm run check:shared-package
 
+      # svelte-check over the cockpit webview. Neither the extension's check-types nor the Vite
+      # build type-checks .svelte/.ts there, so without this step its errors went unnoticed.
+      - name: Cockpit Type Check
+        run: npm run check:cockpit
+
       - name: Unit Tests
         run: npm test
 
