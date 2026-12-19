@@ -4522,7 +4522,7 @@
     "@flatten-js/interval-tree": "^2.0.3",
     "@mcu-debug/shared": "*",
     "@types/hasbin": "^1.2.2",
-    "@types/node": "^25.0.9",
+    "@types/node": "^22.20.8",
     "@types/tmp": "^0.2.6",
     "@types/vscode": "^1.107.0",
     "@vscode/debugadapter": "^1.68.0",

@@ -30,6 +30,12 @@ updates:
       # the fate of that feature -- see the comment on the closed PR #84.
       - dependency-name: "usb"
         update-types: ["version-update:semver-major"]
+      # @types/node tracks the OLDEST Node we run on, not the newest: engines.vscode is
+      # ^1.107.0 (held there because VS Code clones are stuck at 1.107), and 1.107 ships
+      # Node 22. Newer types would let Node 23+ APIs compile and then fail at runtime on
+      # those editors. Bump this together with engines.vscode, never on its own.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     # Major bumps are intentionally left out of the group above so they land as
     # individual PRs for manual review instead of being bundled in with safe ones.
     #

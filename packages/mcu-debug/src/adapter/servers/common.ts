@@ -1381,7 +1381,7 @@ export class SpawnLineReader extends EventEmitter {
         return this.promise;
     }
 
-    public startWithFile(filename: fs.PathLike, options?: fs.ReadStreamOptions, cb: null | ((line: string, err?: any) => boolean) = null): Promise<boolean> {
+    public startWithFile(filename: fs.PathLike, options?: Parameters<typeof fs.createReadStream>[1], cb: null | ((line: string, err?: any) => boolean) = null): Promise<boolean> {
         if (this.promise) {
             throw new Error("SpawnLineReader: can't reuse this object");
         }
