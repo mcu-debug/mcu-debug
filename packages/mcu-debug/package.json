@@ -4536,7 +4536,7 @@
     "tmp": "^0.2.5",
     "tsx": "^4.23.16",
     "typescript-strict-plugin": "^2.4.4",
-    "usb": "^2.16.0",
+    "usb": "^2.19.2",
     "winston": "^3.19.0",
     "winston-vscode": "^1.0.0"
   },
