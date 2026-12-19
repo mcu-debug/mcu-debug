@@ -183,8 +183,7 @@ const MIN_TOKEN_LEN: usize = 16;
 /// 128 bits from the OS CSPRNG, hex-encoded.
 fn generate_token() -> Result<String> {
     let mut bytes = [0u8; 16];
-    getrandom::getrandom(&mut bytes)
-        .map_err(|e| anyhow::anyhow!("could not read OS entropy to generate a token: {e}"))?;
+    getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("could not read OS entropy to generate a token: {e}"))?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
