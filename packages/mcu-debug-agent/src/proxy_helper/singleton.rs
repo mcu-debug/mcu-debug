@@ -341,9 +341,12 @@ pub fn format_epoch_ms(ms: Option<u64>) -> String {
     let Some(ms) = ms else {
         return String::new();
     };
-    match chrono::DateTime::from_timestamp_millis(ms as i64) {
-        Some(dt) => dt.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S").to_string(),
-        None => String::new(),
+    match jiff::Timestamp::from_millisecond(ms as i64) {
+        Ok(ts) => ts
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
+            .strftime("%Y-%m-%d %H:%M:%S")
+            .to_string(),
+        Err(_) => String::new(),
     }
 }
 

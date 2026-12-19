@@ -27,7 +27,7 @@ capstone = "0.14.0"
 tokio = { version = "1.49.0", features = ["full"] }
 tempfile = "3.26.0"
 log = "0.4"
-flexi_logger = "0.29"
+flexi_logger = "0.32"
 serialport = { version = "4.9.0", default-features = false }
 notify = "9.0.0"
 ratatui = "0.30"
@@ -36,9 +36,9 @@ crossterm = "0.29"
 libc = "0.2"
 fd-lock = "4.0.4"
 dirs = "7.0.0"
-# Human-readable timestamps in `proxy --status`. Costs no extra build: flexi_logger
-# already pulls chrono in, so this only makes an existing dependency direct.
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# Wall-clock timestamps: `proxy --status` and the log dedup summary. Costs no extra build:
+# flexi_logger already pulls jiff in, so this only makes an existing dependency direct.
+jiff = "1"
 # Content fingerprint of the proxy's own executable (singleton::file_fingerprint). Already compiled
 # in through `object`, so this only makes an existing dependency direct.
 crc32fast = "1.5"
