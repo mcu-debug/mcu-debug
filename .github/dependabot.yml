@@ -19,6 +19,12 @@ updates:
         update-types:
           - "minor"
           - "patch"
+    ignore:
+      # Holding at TS 6: TS 7 (Go-native) drops the JS compiler API. Upgrade by hand
+      # after evaluating the root toolchain; remove this entry when we do.
+      # Applies to version updates only -- security updates still come through.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
     # Major bumps are intentionally left out of the group above so they land as
     # individual PRs for manual review instead of being bundled in with safe ones.
     #
