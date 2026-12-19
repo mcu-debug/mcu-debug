@@ -25,6 +25,11 @@ updates:
       # Applies to version updates only -- security updates still come through.
       - dependency-name: "typescript"
         update-types: ["version-update:semver-major"]
+      # Holding at usb 2.x: src/common/swo/sources/usb.ts (USB SWO, inherited from
+      # cortex-debug) uses node-usb's legacy API, which 3.x removed. Revisit along with
+      # the fate of that feature -- see the comment on the closed PR #84.
+      - dependency-name: "usb"
+        update-types: ["version-update:semver-major"]
     # Major bumps are intentionally left out of the group above so they land as
     # individual PRs for manual review instead of being bundled in with safe ones.
     #
