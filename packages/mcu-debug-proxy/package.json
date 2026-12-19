@@ -61,7 +61,7 @@
   "devDependencies": {
     "@mcu-debug/shared": "*",
     "@types/hasbin": "^1.2.2",
-    "@types/node": "^25.0.3",
+    "@types/node": "^26.6.12",
     "@types/tmp": "^0.2.6",
     "@types/vscode": "^1.107.0",
     "@vscode/debugadapter": "^1.68.0",
