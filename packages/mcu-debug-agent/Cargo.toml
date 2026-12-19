@@ -27,7 +27,7 @@ capstone = "0.14.0"
 tokio = { version = "1.49.0", features = ["full"] }
 tempfile = "3.26.0"
 log = "0.4"
-flexi_logger = "0.29"
+flexi_logger = "0.32"
 serialport = { version = "4.9.0", default-features = false }
 notify = "9.0.0"
 ratatui = "0.30"
