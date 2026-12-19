@@ -1,40 +1,23 @@
-import { Parser } from "binary-parser";
-
-const SignedParser = new Parser().endianess("little").int32("value");
-const UnsignedParser = new Parser().endianess("little").uint32("value");
-const FloatParser = new Parser().endianess("little").floatle("value");
+/** SWO/RTT payloads can be shorter than a word; zero-pad them to 4 bytes (little-endian). */
+function word(buffer: Buffer): Buffer {
+    if (buffer.length >= 4) {
+        return buffer;
+    }
+    const tmp = Buffer.alloc(4);
+    buffer.copy(tmp);
+    return tmp;
+}
 
 export function parseFloat(buffer: Buffer): number {
-    if (buffer.length < 4) {
-        const tmp = Buffer.alloc(4);
-        buffer.copy(tmp);
-        buffer = tmp;
-    }
-
-    const result: { value: number } = FloatParser.parse(buffer);
-    return result.value;
+    return word(buffer).readFloatLE(0);
 }
 
 export function parseSigned(buffer: Buffer): number {
-    if (buffer.length < 4) {
-        const tmp = Buffer.alloc(4);
-        buffer.copy(tmp);
-        buffer = tmp;
-    }
-
-    const result: { value: number } = SignedParser.parse(buffer);
-    return result.value;
+    return word(buffer).readInt32LE(0);
 }
 
 export function parseUnsigned(buffer: Buffer): number {
-    if (buffer.length < 4) {
-        const tmp = Buffer.alloc(4);
-        buffer.copy(tmp);
-        buffer = tmp;
-    }
-
-    const result: { value: number } = UnsignedParser.parse(buffer);
-    return result.value;
+    return word(buffer).readUInt32LE(0);
 }
 
 export function parseQ(buffer: Buffer, _mask: number, shift: number) {
