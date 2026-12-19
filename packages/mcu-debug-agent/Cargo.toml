@@ -42,7 +42,7 @@ jiff = "1"
 # Content fingerprint of the proxy's own executable (singleton::file_fingerprint). Already compiled
 # in through `object`, so this only makes an existing dependency direct.
 crc32fast = "1.5"
-getrandom = "0.2"
+getrandom = "0.4"
 # Local interface addresses, so the port allocator can see a listener on one specific address
 # (common/tcpports.rs). Only libc + windows-sys, both already in the tree.
 if-addrs = "0.16.0"
