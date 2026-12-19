@@ -57,6 +57,7 @@
             case 'uart':    return '⇄';
             case 'rtt':     return '⟳';
             case 'swo':     return '◈';
+            case 'console': return '▤';
             case 'cockpit': return '◉';
         }
     }
