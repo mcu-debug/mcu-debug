@@ -185,6 +185,14 @@ packages/mcu-debug/resources/codicons/
 packages/mcu-debug/resources/cockpit/
 packages/mcu-debug-npm/mcu-debug*.tgz
 
+# Cockpit is an npm workspace member AND is additionally installed standalone
+# by build-cockpit (npm --prefix ... install) so vite/svelte-check can resolve
+# their deps there. That standalone install regenerates this lockfile on every
+# build; it must never be committed -- a tracked copy drifts from the root
+# package-lock.json (the one npm ci / Dependabot actually manage) and that
+# divergence has been the repeated cause of "lock file out of sync" CI failures.
+packages/mcu-debug/src/webviews/cockpit/package-lock.json
+
 # Claude Code local permission overrides (personal, not for version control)
 .claude/settings.local.json
 dummy-notes.md

@@ -5,7 +5,7 @@ edition = "2021"
 
 [dependencies]
 # For ELF/Binary parsing
-object = { version = "0.40", features = ["read", "compression"] }
+object = { version = "0.41", features = ["read", "compression"] }
 # The DWARF powerhouse
 gimli = "0.34"
 # For ultra-fast address range lookups
@@ -19,7 +19,7 @@ urlencoding = "2.1.3"
 dunce = "1.0.5"
 memmap2 = "0.9.9"
 rustc-demangle = "0.1.27"
-cpp_demangle = "0.5.1"
+cpp_demangle = "0.6.0"
 regex = "1"
 ts-rs = "12.0.1"
 clap = { version = "4.5.57", features = ["derive", "env"] }
@@ -27,25 +27,25 @@ capstone = "0.14.0"
 tokio = { version = "1.49.0", features = ["full"] }
 tempfile = "3.26.0"
 log = "0.4"
-flexi_logger = "0.29"
+flexi_logger = "0.32"
 serialport = { version = "4.9.0", default-features = false }
-notify = "8.2.0"
-ratatui = "0.29"
-tui-textarea = { version = "0.7", features = ["crossterm"] }
-crossterm = "0.28"
+notify = "9.0.0"
+ratatui = "0.30"
+ratatui-textarea = { version = "0.9", features = ["crossterm"] }
+crossterm = "0.29"
 libc = "0.2"
 fd-lock = "4.0.4"
-dirs = "6.0.0"
-# Human-readable timestamps in `proxy --status`. Costs no extra build: flexi_logger
-# already pulls chrono in, so this only makes an existing dependency direct.
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
+dirs = "7.0.0"
+# Wall-clock timestamps: `proxy --status` and the log dedup summary. Costs no extra build:
+# flexi_logger already pulls jiff in, so this only makes an existing dependency direct.
+jiff = "1"
 # Content fingerprint of the proxy's own executable (singleton::file_fingerprint). Already compiled
 # in through `object`, so this only makes an existing dependency direct.
 crc32fast = "1.5"
-getrandom = "0.2"
+getrandom = "0.4"
 # Local interface addresses, so the port allocator can see a listener on one specific address
 # (common/tcpports.rs). Only libc + windows-sys, both already in the tree.
-if-addrs = "0.15.0"
+if-addrs = "0.16.0"
 
 [profile.release]
 strip = "symbols"
