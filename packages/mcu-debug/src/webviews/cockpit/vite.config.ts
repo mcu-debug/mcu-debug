@@ -6,7 +6,7 @@ export default defineConfig({
     plugins: [svelte()],
     resolve: {
         alias: {
-            "@mcu-debug/shared": resolve(__dirname, "../../../../shared/src/cockpit-protocol.ts"),
+            "@mcu-debug/shared": resolve(import.meta.dirname, "../../../../shared/src/cockpit-protocol.ts"),
         },
     },
     build: {
