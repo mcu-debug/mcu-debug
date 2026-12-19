@@ -36,6 +36,12 @@ updates:
       # those editors. Bump this together with engines.vscode, never on its own.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+      # @types/vscode must stay aligned with engines.vscode (^1.107.0): VS Code releases
+      # monthly as semver-minor, which would auto-merge and then break `vsce package`
+      # (and allow compiling APIs missing in 1.107-based editors). Bump together with
+      # engines.vscode, never on its own.
+      - dependency-name: "@types/vscode"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
     # Major bumps are intentionally left out of the group above so they land as
     # individual PRs for manual review instead of being bundled in with safe ones.
     #
@@ -66,8 +72,7 @@ updates:
   - package-ecosystem: "cargo"
     directory: "/packages/mcu-debug-agent"
     schedule:
-      interval: "weekly"
-      day: "monday"
+      interval: "monthly"
     open-pull-requests-limit: 10
     labels:
       - "dependencies"
@@ -81,8 +86,7 @@ updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
-      day: "monday"
+      interval: "monthly"
     open-pull-requests-limit: 10
     labels:
       - "dependencies"
