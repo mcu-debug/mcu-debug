@@ -56,7 +56,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use super::transport::{MuxReader, MuxWriter};
-use tui_textarea::{CursorMove, TextArea};
+use ratatui_textarea::{CursorMove, TextArea};
 
 const MAX_LINES: usize = 2000;
 const POLL_TIMEOUT: Duration = Duration::from_millis(50);
@@ -317,7 +317,7 @@ impl App {
 
             // ── Input editing ─────────────────────────────────────────────────
             // Enter submits; all other editing (Ctrl-A/E/K/U/W, Alt-F/B, arrows,
-            // Backspace, Delete, …) is handled by tui-textarea (emacs/bash style).
+            // Backspace, Delete, …) is handled by ratatui-textarea (emacs/bash style).
             (KeyCode::Enter, _) => {
                 let line = self.textarea.lines().first().cloned().unwrap_or_default();
                 self.textarea = styled_textarea("");

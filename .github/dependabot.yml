@@ -4,11 +4,13 @@ updates:
   # Root npm workspace: packages/shared, packages/mcu-debug, packages/mcu-debug-proxy,
   # and packages/mcu-debug/src/webviews/cockpit (all share the root package-lock.json
   # via npm workspaces).
+  #
+  # Monthly, not weekly: this ships to users so it must not drift far behind,
+  # but a monthly batch is plenty and halves the review noise.
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
-      interval: "weekly"
-      day: "monday"
+      interval: "monthly"
     open-pull-requests-limit: 10
     labels:
       - "dependencies"
@@ -28,19 +30,20 @@ updates:
 
   # Docusaurus site: separate package.json/package-lock.json, by far the
   # noisiest ecosystem (transitive deps of docusaurus itself).
+  #
+  # SECURITY-ONLY. open-pull-requests-limit: 0 turns off version updates for
+  # this directory; Dependabot security updates (a repo setting, not this file)
+  # still open PRs here, and they still pick up the label below. Nothing in this
+  # tree ships to users -- it builds a static site -- so routine bumps aren't
+  # worth the churn. Upgrade Docusaurus deliberately, by hand, instead.
+  # The schedule is unused but required by the schema.
   - package-ecosystem: "npm"
     directory: "/apps/docs"
     schedule:
-      interval: "weekly"
-      day: "monday"
-    open-pull-requests-limit: 10
+      interval: "monthly"
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
-    groups:
-      npm-docs-minor-patch:
-        update-types:
-          - "minor"
-          - "patch"
 
   # Rust crate (mcu-debug-agent): da_helper + proxy_helper subcommands.
   - package-ecosystem: "cargo"
