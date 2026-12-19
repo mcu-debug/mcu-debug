@@ -22,15 +22,7 @@ machine over SSH.
 extension at runtime, and only for a configuration that actually needs it — one reaching a probe on
 a different machine than your workspace. When it is needed and missing, you are told why and
 offered the install. Purely local debugging never asks, and having it installed anyway costs you
-nothing: no UI, nothing running.
-
-> ⚠️ **Uninstalling it no longer breaks MCU-Debug, and keeping it is lightweight.**
-> Up to v0.1.14 this extension was a declared dependency and VS Code refused to load MCU-Debug
-> without it. Today a missing proxy only costs you a prompt when you next need remote debugging.
-> This extension is pure TypeScript (~100 KB) and versioned independently from MCU-Debug — when a
-> remote workspace starts debugging, MCU-Debug automatically provisions its exact matching
-> `mcu-debug-agent` binary into `~/.mcu-debug/bin/agents/<version>/` on this machine, so the proxy
-> rarely needs updating.
+nothing: no UI, nothing running, 60KB download.
 
 ## How it works
 
@@ -82,10 +74,10 @@ This extension does not register any user-facing Command Palette entries — MCU
 automatically when a remote debug session starts. To inspect the proxy or running Probe Agent, use
 the diagnostic commands provided by **MCU-Debug**:
 
-| Command                                      | Purpose                                                                |
-| -------------------------------------------- | ---------------------------------------------------------------------- |
-| `MCU-Debug Developer: Check Proxy Extension` | Verify that this companion extension is reachable and check its version |
-| `MCU-Debug Developer: Show Probe Agent Status` | Show running Probe Agent instances, active sessions, and log paths     |
+| Command                                        | Purpose                                                                 |
+| ---------------------------------------------- | ----------------------------------------------------------------------- |
+| `MCU-Debug Developer: Check Proxy Extension`   | Verify that this companion extension is reachable and check its version |
+| `MCU-Debug Developer: Show Probe Agent Status` | Show running Probe Agent instances, active sessions, and log paths      |
 
 ## Status
 

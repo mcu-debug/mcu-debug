@@ -2,7 +2,7 @@
 
 #### ⚠️︎ Preview software — you are an early adopter! Thanks
 
-> This is a preview release. Expect some rough edges, things to change, and please [report what breaks](https://github.com/mcu-debug/mcu-debug/issues) — that feedback is very much appreciated.
+> This is a preview release. Please [report what breaks](https://github.com/mcu-debug/mcu-debug/issues) — that feedback is very much appreciated.
 
 **mcu-debug — Cortex-Debug, rethought for modern embedded** by the same author
 
@@ -172,7 +172,7 @@ To use remote debugging, simply define a `hostConfig` inside your launch configu
 "hostConfig": true // Automatically resolves WSL or Dev Container namespaces
 ```
 
-THe above is equivalent to the following
+The above is equivalent to the following
 
 ```json
 "hostConfig": {
@@ -180,6 +180,24 @@ THe above is equivalent to the following
   "type": "auto" // Automatically resolves WSL or Dev Container namespaces
 }
 ```
+
+## Companion Extensions & Manual Installation
+
+In standard VS Code and Open VSX-native editors, installing **MCU-Debug** automatically installs all companion extensions in the pack.
+
+If you are building a Docker/devcontainer image, using an editor (like Cursor) whose extension installer does not automatically expand extension packs, or want to install components individually (you can also search by `publisher:"mcu-debug"` or `@id:<extension-id>` in most Extensions panels), use the reference table below:
+
+| Extension Name        | Description                                                                                                | Extension ID                     | VS Code Marketplace                                                                               | Open VSX Registry                                                         |
+| :-------------------- | :--------------------------------------------------------------------------------------------------------- | :------------------------------- | :------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------ |
+| **MCU-Debug**         | Core GDB/MI debug adapter, live watch, CLI tooling, and the native `mcu-debug-agent` binary                | `mcu-debug.mcu-debug`            | [Marketplace](https://marketplace.visualstudio.com/items?itemName=mcu-debug.mcu-debug)            | [Open VSX](https://open-vsx.org/extension/mcu-debug/mcu-debug)            |
+| **MCU-Debug Proxy**   | Lightweight (~60 KB) UI-side (probe-host) shim that reports host OS/arch/IP and launches `mcu-debug-agent` | `mcu-debug.mcu-debug-proxy`      | [Marketplace](https://marketplace.visualstudio.com/items?itemName=mcu-debug.mcu-debug-proxy)      | [Open VSX](https://open-vsx.org/extension/mcu-debug/mcu-debug-proxy)      |
+| **Debug Tracker**     | Shared debug session lifecycle and event tracker API                                                       | `mcu-debug.debug-tracker-vscode` | [Marketplace](https://marketplace.visualstudio.com/items?itemName=mcu-debug.debug-tracker-vscode) | [Open VSX](https://open-vsx.org/extension/mcu-debug/debug-tracker-vscode) |
+| **Peripheral Viewer** | CMSIS-SVD hardware register and bitfield viewer                                                            | `mcu-debug.peripheral-viewer`    | [Marketplace](https://marketplace.visualstudio.com/items?itemName=mcu-debug.peripheral-viewer)    | [Open VSX](https://open-vsx.org/extension/mcu-debug/peripheral-viewer)    |
+| **RTOS Views**        | RTOS thread, task, and kernel object inspector                                                             | `mcu-debug.rtos-views`           | [Marketplace](https://marketplace.visualstudio.com/items?itemName=mcu-debug.rtos-views)           | [Open VSX](https://open-vsx.org/extension/mcu-debug/rtos-views)           |
+| **Memory View**       | Hexadecimal target memory inspector and live viewer                                                        | `mcu-debug.memory-view`          | [Marketplace](https://marketplace.visualstudio.com/items?itemName=mcu-debug.memory-view)          | [Open VSX](https://open-vsx.org/extension/mcu-debug/memory-view)          |
+
+### How Remote / Probe-Host Execution Works
+The native Rust executable (`mcu-debug-agent`, which implements the symbol table service, disassembly, gdb-server launch, serial port access, RTT, and CLI/TUI subcommands) is bundled directly with **MCU-Debug**. In remote workspaces (**WSL, Dev Containers, and Remote-SSH**) where the debug probe is plugged into your UI host machine, **MCU-Debug Proxy** runs on that UI host as a thin launcher: it reports the host's OS, CPU architecture, and reachable address so **MCU-Debug** can push the matching `mcu-debug-agent` binary and establish the connection automatically. (For direct lab-server debugging over SSH via `hostConfig.type: "ssh"`, **MCU-Debug** deploys `mcu-debug-agent` over SSH directly without needing **MCU-Debug Proxy**.)
 
 ---
 
