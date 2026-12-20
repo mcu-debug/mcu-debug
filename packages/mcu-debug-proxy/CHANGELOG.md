@@ -8,6 +8,10 @@ matching `mcu-debug-agent` binary automatically). For debugger changes, see the 
 
 ## [Unreleased]
 
+## [v0.2.3] - 2026-12-20
+
+- No user visible changes, just the README file updated to remove ancient information that doesn't apply anymore.
+
 ## [v0.2.2] - 2026-12-18
 
 - **Major**: Converted `mcu-debug-proxy` to a pure-TypeScript UI shim (~60 KB VSIX, down from ~11 MB) with independent versioning. `mcu-debug-agent` binaries are no longer bundled here — remote `mcu-debug` (>= 0.2.2) pushes its matching platform binary on demand into `~/.mcu-debug/bin/agents/<version>/` via chunked gzip upload with SHA-256 verification and in-use-safe cache pruning.
