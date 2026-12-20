@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Edit VERSION here to update mcu-debug and mcu-debug-agent in lockstep.
 // packages/mcu-debug-proxy/package.json is versioned independently (pure-TS UI shim).
-const VERSION = "0.2.2";
+const VERSION = "0.2.3";
 
 const fs = require("fs");
 const path = require("path");
