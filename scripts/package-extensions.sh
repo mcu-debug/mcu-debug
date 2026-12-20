@@ -74,3 +74,6 @@ vsce package --no-dependencies $PROXY_PRERELEASE_FLAG --out ../../dist/
 echo ""
 echo "✓ Extensions packaged in ./dist/"
 ls -lh ../../dist/*.vsix
+echo ""
+cd ../..
+node ./scripts/check-proxy-changes.js || true

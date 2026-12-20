@@ -32,6 +32,7 @@ const { execSync, spawnSync } = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { checkProxyChanges } = require("./check-proxy-changes");
 
 let isDryRun = false;
 
@@ -152,17 +153,25 @@ function usage(code) {
     console.log("                Without this, only package + tag + GitHub release are done.");
     console.log("  --vsx-also    Additionally publish to Open VSX. Ignored for pre-releases.");
     console.log("  --vsx-force   Additionally publish to Open VSX. pre-releases flag ignored.");
+    console.log("  --allow-stale-proxy  Proceed even if mcu-debug-proxy has unreleased changes since its last tag.");
     console.log("  --dryrun      Print every mutating command instead of running it.");
     console.log("  -h, --help    Show this help.");
     console.log("");
     console.log("Environment (only needed with --publish):");
     console.log("  VSCE_MD       Personal Access Token for the VS Code Marketplace.");
     console.log("  OPEN_VSX_PAT  Personal Access Token for Open VSX (with --vsx-also).");
+    console.log("  MDBG_ALLOW_STALE_PROXY=1  Same as --allow-stale-proxy (useful with `npm run publish`).");
     process.exit(code);
 }
 
 function parseArgs() {
-    const opts = { notesPath: null, doPublish: false, vsxAlso: false, vsxForce: false };
+    const opts = {
+        notesPath: null,
+        doPublish: false,
+        vsxAlso: false,
+        vsxForce: false,
+        allowStaleProxy: process.env.MDBG_ALLOW_STALE_PROXY === "1" || process.env.MDBG_ALLOW_STALE_PROXY === "true",
+    };
     for (const arg of process.argv.slice(2)) {
         switch (arg) {
             case "-h":
@@ -177,6 +186,9 @@ function parseArgs() {
                 break;
             case "--vsx-force":
                 opts.vsxForce = true;
+                break;
+            case "--allow-stale-proxy":
+                opts.allowStaleProxy = true;
                 break;
             case "--dryrun":
             case "--dry-run":
@@ -367,6 +379,29 @@ function main() {
             `  - mcu-debug       ${mainVersion} (${mainTag}, ${mainPreRelease ? "PRE-RELEASE" : "STABLE"}): ${mainState}\n` +
             `  - mcu-debug-proxy ${proxyVersion} (${proxyTag}, ${proxyPreRelease ? "PRE-RELEASE" : "STABLE"}): ${proxyState}`,
     );
+
+    // Guard against silently forgetting a proxy release when packages/mcu-debug-proxy or
+    // any bundled @mcu-debug/shared file changed since the last released proxy tag.
+    if (proxyState === "released-earlier") {
+        const proxyCheck = checkProxyChanges({ proxyVersion, proxyTag });
+        if (proxyCheck.baseRef && proxyCheck.changedFiles.length > 0) {
+            const fileList = proxyCheck.changedFiles.map((f) => `  - ${f}`).join("\n");
+            const mode = proxyCheck.usedMetafile ? "esbuild metafile" : "source fallback";
+            const msg =
+                `mcu-debug-proxy ${proxyVersion} was not bumped, but ${proxyCheck.changedFiles.length} shippable file(s) changed since ${proxyCheck.baseRef} (${mode}):\n` +
+                `${fileList}\n` +
+                `Either bump packages/mcu-debug-proxy/package.json (and update its CHANGELOG.md) to release it,\n` +
+                `or pass --allow-stale-proxy / MDBG_ALLOW_STALE_PROXY=1 if these changes intentionally do not need a proxy release.`;
+            if (opts.allowStaleProxy) {
+                warn(`${msg}\nProceeding because --allow-stale-proxy / MDBG_ALLOW_STALE_PROXY=1 is set.`);
+            } else {
+                precondition(msg);
+            }
+        } else if (proxyCheck.baseRef) {
+            const mode = proxyCheck.usedMetafile ? "verified via esbuild metafile" : "source fallback";
+            console.log(`mcu-debug-proxy ${proxyVersion}: no shippable changes since ${proxyCheck.baseRef} (${mode}) — skipping.`);
+        }
+    }
 
     if (!mainPlan.changed && !proxyPlan.changed) {
         precondition(`Nothing to release: mcu-debug ${mainVersion} (${mainTag}) and mcu-debug-proxy ${proxyVersion} (${proxyTag}) are both already released on earlier commits.`);

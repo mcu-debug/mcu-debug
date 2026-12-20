@@ -1,4 +1,5 @@
 const esbuild = require("esbuild");
+const fs = require("fs");
 
 const production = process.argv.includes("--production");
 const watch = process.argv.includes("--watch");
@@ -13,6 +14,7 @@ async function main() {
         sourcesContent: false,
         platform: "node",
         outfile: "dist/extension.js",
+        metafile: true,
         external: ["vscode"],
         logLevel: "warning",
         plugins: [
@@ -45,6 +47,9 @@ const esbuildProblemMatcherPlugin = {
                 if (location == null) return;
                 console.error(`    ${location.file}:${location.line}:${location.column}:`);
             });
+            if (result.errors.length === 0 && result.metafile) {
+                fs.writeFileSync("dist/metafile.json", JSON.stringify(result.metafile, null, 2));
+            }
             console.log("[watch] build finished");
         });
     },
