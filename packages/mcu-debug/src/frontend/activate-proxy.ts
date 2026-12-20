@@ -52,8 +52,6 @@ const NAG_LAST_VERSION_KEY = "mcu-debug.proxyInstallPrompt.lastVersion";
 const NAG_GRACE_MS = 30_000;
 const NAG_POLL_MS = 5_000;
 
-type PingResult = ProxyIdentity;
-
 /** Set once the proxy has answered, so the hot path costs nothing after the first success. */
 let proxyReachable = false;
 /** Extension metadata captured at activation for remote-to-UI agent provisioning. */
@@ -71,7 +69,7 @@ let newerDaemonNotifiedVersion: string | undefined;
 const DEPLOY_CHUNK_BYTES = 512 * 1024;
 
 /** Anyone currently waiting in {@link waitForProxyArrival}; resolved by the proxy's hello. */
-let helloWaiters: ((id: PingResult) => void)[] = [];
+let helloWaiters: ((id: ProxyIdentity) => void)[] = [];
 
 /**
  * Trace every decision on the way to installing the proxy.
@@ -99,12 +97,12 @@ function trace(step: string, meta: Record<string, unknown> = {}) {
  * Commands are proxied between hosts; extension registries are not. The call also activates
  * the proxy, via its `onCommand:` activation event.
  */
-async function pingProxy(): Promise<PingResult | undefined> {
+async function pingProxy(): Promise<ProxyIdentity | undefined> {
     try {
         const res = await vscode.commands.executeCommand<unknown>(PROXY_PING_CMD);
         const id = parseProxyIdentity(res);
         if (id) {
-            trace("ping.ok", { version: id.version });
+            trace("ping.ok", { version: id.version, platform: id.platform, arch: id.arch });
             return id;
         }
         // Answered, but not with what we expect -- an older proxy, or someone else's command.
@@ -146,7 +144,7 @@ async function showProxyExtensionPage(): Promise<void> {
  * install that actually worked -- observed in the wild: `install.command-ok` followed
  * immediately by `ping.unreachable`, after which we wrongly told the user nothing happened.
  */
-async function waitForProxy(attempts = 8, delayMs = 500): Promise<PingResult | undefined> {
+async function waitForProxy(attempts = 8, delayMs = 500): Promise<ProxyIdentity | undefined> {
     for (let i = 0; i < attempts; i++) {
         const pong = await pingProxy();
         if (pong) {
@@ -211,10 +209,10 @@ export function registerProxyHello(context: vscode.ExtensionContext): void {
  * activates on `onStartupFinished` and says hello, but a ping also activates it (via its
  * `onCommand:` event), which covers any case where it is installed but was never activated.
  */
-async function waitForProxyArrival(timeoutMs: number, pollMs: number): Promise<PingResult | undefined> {
+async function waitForProxyArrival(timeoutMs: number, pollMs: number): Promise<ProxyIdentity | undefined> {
     const start = Date.now();
-    let onHello: ((id: PingResult) => void) | undefined;
-    const hello = new Promise<PingResult>((resolve) => {
+    let onHello: ((id: ProxyIdentity) => void) | undefined;
+    const hello = new Promise<ProxyIdentity>((resolve) => {
         onHello = resolve;
         helloWaiters.push(resolve);
     });

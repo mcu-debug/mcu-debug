@@ -1044,7 +1044,7 @@ dependencies = [
 
 [[package]]
 name = "mcu-debug-agent"
-version = "0.2.4"
+version = "0.2.3"
 dependencies = [
  "addr2line",
  "anyhow",

@@ -15,7 +15,7 @@ export class MCUDebugChannel {
 
     public static createDebugChannel() {
         if (!MCUDebugChannel.vscodeDebugChannel) {
-            MCUDebugChannel.vscodeDebugChannel = vscode.window.createOutputChannel("Mcu-debug");
+            MCUDebugChannel.vscodeDebugChannel = vscode.window.createOutputChannel("MCU-debug");
         }
         if (!MCUDebugChannel.logStream) {
             try {

@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- **Added**: Applies to server path settings like (`openocdPath`, `JLinkGDBServerPath`, etc). Does not apply to `gdbPath`, `armToolchainPath` since they are only used on the local OS). For remote sessions, use the remote platform suffix to determine VSCode os specific setting and fall back to local platformname. Note that the platform specific suffixes are `'windows'`, `'linux'` and `'osx'`. In WSL for instance, the remote platform is `'windows'` and the local platform is `linux`. Example, if a setting `mcu-debug.openocdPath.windows` exist, it will be preferred over `mcu-debug.openocdPath.linux` or `mcu-debug.openocdPath`.
+
 ## [v0.2.3] - 2026-12-??
 
 - **Chore**: There have been a spate of security updates by various open source software modules (TypeScript, JavaScript and Rust) we rely on. Those are now integrated into our extensions. Thanks to GitHub for reporting these.
