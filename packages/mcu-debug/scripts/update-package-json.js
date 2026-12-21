@@ -14,6 +14,7 @@ function createPlatformProps(name, description) {
         description,
     };
 
+    description = description + `. VSCode silently ignores this property if '${baseProp}' is set. Do not set both the base property and the OS-specific property simultaneously.`;
     ["linux", "osx", "windows"].forEach((platform) => {
         props[`${baseProp}.${platform}`] = {
             type: ["string", "null"],

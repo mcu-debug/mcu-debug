@@ -77,7 +77,7 @@
               "null"
             ],
             "default": null,
-            "description": "Path to the ARM Toolchain. If not set, the extension will look in the system path."
+            "description": "Path to the ARM Toolchain. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.armToolchainPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           },
           "mcu-debug.armToolchainPath.osx": {
             "type": [
@@ -85,7 +85,7 @@
               "null"
             ],
             "default": null,
-            "description": "Path to the ARM Toolchain. If not set, the extension will look in the system path."
+            "description": "Path to the ARM Toolchain. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.armToolchainPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           },
           "mcu-debug.armToolchainPath.windows": {
             "type": [
@@ -93,7 +93,7 @@
               "null"
             ],
             "default": null,
-            "description": "Path to the ARM Toolchain. If not set, the extension will look in the system path."
+            "description": "Path to the ARM Toolchain. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.armToolchainPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           },
           "mcu-debug.gdbPath": {
             "type": [
@@ -109,7 +109,7 @@
               "null"
             ],
             "default": null,
-            "description": "Path to the GDB executable. If not set, the extension will look in the system path."
+            "description": "Path to the GDB executable. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.gdbPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           },
           "mcu-debug.gdbPath.osx": {
             "type": [
@@ -117,7 +117,7 @@
               "null"
             ],
             "default": null,
-            "description": "Path to the GDB executable. If not set, the extension will look in the system path."
+            "description": "Path to the GDB executable. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.gdbPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           },
           "mcu-debug.gdbPath.windows": {
             "type": [
@@ -125,7 +125,7 @@
               "null"
             ],
             "default": null,
-            "description": "Path to the GDB executable. If not set, the extension will look in the system path."
+            "description": "Path to the GDB executable. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.gdbPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           },
           "mcu-debug.objdumpPath": {
             "type": [
@@ -141,7 +141,7 @@
               "null"
             ],
             "default": null,
-            "description": "Path to the objdump executable. If not set, the extension will look in the system path."
+            "description": "Path to the objdump executable. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.objdumpPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           },
           "mcu-debug.objdumpPath.osx": {
             "type": [
@@ -149,7 +149,7 @@
               "null"
             ],
             "default": null,
-            "description": "Path to the objdump executable. If not set, the extension will look in the system path."
+            "description": "Path to the objdump executable. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.objdumpPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           },
           "mcu-debug.objdumpPath.windows": {
             "type": [
@@ -157,7 +157,7 @@
               "null"
             ],
             "default": null,
-            "description": "Path to the objdump executable. If not set, the extension will look in the system path."
+            "description": "Path to the objdump executable. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.objdumpPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           }
         }
       },
@@ -178,7 +178,7 @@
               "null"
             ],
             "default": null,
-            "description": "Path to the J-Link GDB Server. If not set, the extension will look in the system path."
+            "description": "Path to the J-Link GDB Server. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.jlinkGDBServerPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           },
           "mcu-debug.jlinkGDBServerPath.osx": {
             "type": [
@@ -186,7 +186,7 @@
               "null"
             ],
             "default": null,
-            "description": "Path to the J-Link GDB Server. If not set, the extension will look in the system path."
+            "description": "Path to the J-Link GDB Server. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.jlinkGDBServerPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           },
           "mcu-debug.jlinkGDBServerPath.windows": {
             "type": [
@@ -194,7 +194,7 @@
               "null"
             ],
             "default": null,
-            "description": "Path to the J-Link GDB Server. If not set, the extension will look in the system path."
+            "description": "Path to the J-Link GDB Server. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.jlinkGDBServerPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           },
           "mcu-debug.openocdPath": {
             "type": [
@@ -210,7 +210,7 @@
               "null"
             ],
             "default": null,
-            "description": "Path to the OpenOCD executable. If not set, the extension will look in the system path."
+            "description": "Path to the OpenOCD executable. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.openocdPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           },
           "mcu-debug.openocdPath.osx": {
             "type": [
@@ -218,7 +218,7 @@
               "null"
             ],
             "default": null,
-            "description": "Path to the OpenOCD executable. If not set, the extension will look in the system path."
+            "description": "Path to the OpenOCD executable. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.openocdPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           },
           "mcu-debug.openocdPath.windows": {
             "type": [
@@ -226,7 +226,7 @@
               "null"
             ],
             "default": null,
-            "description": "Path to the OpenOCD executable. If not set, the extension will look in the system path."
+            "description": "Path to the OpenOCD executable. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.openocdPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           },
           "mcu-debug.pyocdPath": {
             "type": [
@@ -242,7 +242,7 @@
               "null"
             ],
             "default": null,
-            "description": "Path to the PyOCD executable. If not set, the extension will look in the system path."
+            "description": "Path to the PyOCD executable. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.pyocdPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           },
           "mcu-debug.pyocdPath.osx": {
             "type": [
@@ -250,7 +250,7 @@
               "null"
             ],
             "default": null,
-            "description": "Path to the PyOCD executable. If not set, the extension will look in the system path."
+            "description": "Path to the PyOCD executable. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.pyocdPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           },
           "mcu-debug.pyocdPath.windows": {
             "type": [
@@ -258,7 +258,7 @@
               "null"
             ],
             "default": null,
-            "description": "Path to the PyOCD executable. If not set, the extension will look in the system path."
+            "description": "Path to the PyOCD executable. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.pyocdPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           },
           "mcu-debug.stlinkPath": {
             "type": [
@@ -274,7 +274,7 @@
               "null"
             ],
             "default": null,
-            "description": "Path to the ST-Link GDB Server. If not set, the extension will look in the system path."
+            "description": "Path to the ST-Link GDB Server. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.stlinkPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           },
           "mcu-debug.stlinkPath.osx": {
             "type": [
@@ -282,7 +282,7 @@
               "null"
             ],
             "default": null,
-            "description": "Path to the ST-Link GDB Server. If not set, the extension will look in the system path."
+            "description": "Path to the ST-Link GDB Server. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.stlinkPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           },
           "mcu-debug.stlinkPath.windows": {
             "type": [
@@ -290,7 +290,7 @@
               "null"
             ],
             "default": null,
-            "description": "Path to the ST-Link GDB Server. If not set, the extension will look in the system path."
+            "description": "Path to the ST-Link GDB Server. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.stlinkPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           },
           "mcu-debug.stutilPath": {
             "type": [
@@ -306,7 +306,7 @@
               "null"
             ],
             "default": null,
-            "description": "Path to the ST-Util GDB Server. If not set, the extension will look in the system path."
+            "description": "Path to the ST-Util GDB Server. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.stutilPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           },
           "mcu-debug.stutilPath.osx": {
             "type": [
@@ -314,7 +314,7 @@
               "null"
             ],
             "default": null,
-            "description": "Path to the ST-Util GDB Server. If not set, the extension will look in the system path."
+            "description": "Path to the ST-Util GDB Server. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.stutilPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           },
           "mcu-debug.stutilPath.windows": {
             "type": [
@@ -322,7 +322,7 @@
               "null"
             ],
             "default": null,
-            "description": "Path to the ST-Util GDB Server. If not set, the extension will look in the system path."
+            "description": "Path to the ST-Util GDB Server. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.stutilPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           },
           "mcu-debug.PEGDBServerPath": {
             "type": [
@@ -338,7 +338,7 @@
               "null"
             ],
             "default": null,
-            "description": "Path to the PE Micro GDB Server. If not set, the extension will look in the system path."
+            "description": "Path to the PE Micro GDB Server. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.PEGDBServerPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           },
           "mcu-debug.PEGDBServerPath.osx": {
             "type": [
@@ -346,7 +346,7 @@
               "null"
             ],
             "default": null,
-            "description": "Path to the PE Micro GDB Server. If not set, the extension will look in the system path."
+            "description": "Path to the PE Micro GDB Server. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.PEGDBServerPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           },
           "mcu-debug.PEGDBServerPath.windows": {
             "type": [
@@ -354,7 +354,7 @@
               "null"
             ],
             "default": null,
-            "description": "Path to the PE Micro GDB Server. If not set, the extension will look in the system path."
+            "description": "Path to the PE Micro GDB Server. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.PEGDBServerPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           }
         }
       }
