@@ -796,8 +796,12 @@ export class McuDebugConfigurationProviderBase {
     }
 
     private verifyJLinkConfigurationAfterSubstitution(config: ConfigOptions): string {
+        const hc = typeof config.hostConfig === "object" ? config.hostConfig : undefined;
+        const isLocalHost = !hc || !hc.enabled || hc.pvtNetworkMode === "local" || (!hc.pvtNetworkMode && hc.type === "local");
+        const targetPlatform = hc?.pvtProxyPlatform || os.platform();
+
         function defaultExt() {
-            switch (os.platform()) {
+            switch (targetPlatform) {
                 case "darwin":
                     return ".dylib";
                 case "linux":
@@ -805,7 +809,7 @@ export class McuDebugConfigurationProviderBase {
                 case "win32":
                     return ".dll";
                 default:
-                    console.log(`Unknown platform ${os.platform()}`);
+                    console.log(`Unknown platform ${targetPlatform}`);
                     return "";
             }
         }
@@ -819,7 +823,9 @@ export class McuDebugConfigurationProviderBase {
                     config.rtos = config.rtos + defaultExt();
                 }
 
-                if (!fs.existsSync(config.rtos)) {
+                // Only check local existence when J-Link runs on this machine; for remote Probe Hosts
+                // the plugin path lives on the Probe Host filesystem and J-Link will validate it there.
+                if (isLocalHost && !fs.existsSync(config.rtos)) {
                     return (
                         `JLink RTOS plugin file "${config.rtos}" not found.\n` +
                         `The following RTOS values are supported by J-Link: ${JLINK_VALID_RTOS.join(", ")}.` +
