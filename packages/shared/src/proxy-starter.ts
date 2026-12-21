@@ -127,6 +127,8 @@ export async function startOrReuseProxyServerOnWslHost(proxyPolicy: ProxyLaunchP
                     build: discovery.build,
                     pid: discovery.pid,
                     protocolVersion: typeof discovery.protocol_version === "number" ? discovery.protocol_version : undefined,
+                    platform: typeof discovery.platform === "string" && discovery.platform ? discovery.platform : "win32",
+                    arch: typeof discovery.arch === "string" && discovery.arch ? discovery.arch : undefined,
                     // The token the RUNNING proxy reports — on reuse this is the
                     // first launcher's token, not our NONCE.
                     token: discovery.token ?? NONCE,
@@ -201,6 +203,8 @@ export function startProxyServerFromWsl(proxyPolicy: ProxyLaunchPolicy, logger: 
             build: discovery.build,
             pid: discovery.pid,
             protocolVersion: typeof discovery.protocol_version === "number" ? discovery.protocol_version : undefined,
+            platform: typeof discovery.platform === "string" && discovery.platform ? discovery.platform : "win32",
+            arch: typeof discovery.arch === "string" && discovery.arch ? discovery.arch : undefined,
             token: discovery.token ?? NONCE,
         };
         return ret;
@@ -435,6 +439,8 @@ export function startProxyServerWithPolicy(proxyPolicy: ProxyLaunchPolicy, proxy
                         build: json.build,
                         pid: json.pid,
                         protocolVersion: typeof json.protocol_version === "number" ? json.protocol_version : undefined,
+                        platform: typeof json.platform === "string" && json.platform ? json.platform : process.platform,
+                        arch: typeof json.arch === "string" && json.arch ? json.arch : process.arch,
                     };
                     resolve(baseResults);
                 }

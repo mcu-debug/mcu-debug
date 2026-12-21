@@ -16,6 +16,7 @@
 import { ChildProcess } from "child_process";
 import * as fs from "fs";
 import * as net from "net";
+import * as os from "os";
 import * as path from "path";
 import { spawn } from "child_process";
 import {
@@ -49,6 +50,10 @@ interface SshTunnelConfig {
      *  tunnel: `killSshTunnel()` clears this object, which invalidates the token at
      *  exactly the moment it stops being valid. */
     token: string;
+    /** Node.js platform reported by the remote Probe Agent (`linux`, `darwin`, `win32`). */
+    platform?: string;
+    /** Node.js CPU architecture reported by the remote Probe Agent (`x64`, `arm64`, etc.). */
+    arch?: string;
 }
 
 // Stable string over every config field that determines whether an existing SSH tunnel+agent can be reused.
@@ -238,6 +243,8 @@ interface RemoteProxyOutput {
      *  omit it, and an SSH host is exactly where such an agent turns up, since the user may
      *  have installed it themselves. */
     version?: string;
+    platform?: string;
+    arch?: string;
     bind_errors?: string[];
 }
 
@@ -378,6 +385,9 @@ async function startSshProxyServer(hostConfig: HostConfig): Promise<ProxyLaunchR
                 serverPort: parsed.port,
                 hosts: [],
                 bindErrors: null,
+                version: parsed.version || undefined,
+                platform: parsed.platform || undefined,
+                arch: parsed.arch || undefined,
             });
         });
 
@@ -499,6 +509,8 @@ async function startSshTunnel(hostConfig: HostConfig): Promise<void> {
     // Daemon mode supplies the token in launch.json; otherwise the agent we start below
     // mints one and reports it in its discovery line.
     let agentToken = (hostConfig.ssh?.token as string) || "";
+    let agentPlatform: string | undefined;
+    let agentArch: string | undefined;
     if (!sshPort) {
         // Clear any existing token if port is not defined, to avoid confusion with stale tunnels. If we are going to be starting a
         // tunnel, any existing token would be invalid anyway, so better to require a clean slate.
@@ -519,6 +531,8 @@ async function startSshTunnel(hostConfig: HostConfig): Promise<void> {
             hostConfig.pvtProxyToken = sshTunnelConfig!.token || (hostConfig.ssh?.token as string);
             hostConfig.pvtProxyPort = sshTunnelConfig!.localPort;
             hostConfig.pvtProxyHost = "127.0.0.1";
+            hostConfig.pvtProxyPlatform = sshTunnelConfig!.platform;
+            hostConfig.pvtProxyArch = sshTunnelConfig!.arch;
             return; // reuse existing tunnel
         } else if (!fingerprintMatch) {
             getHostAdapter().debugMessage(`SSH tunnel fingerprint mismatch: ${sshTunnelConfig?.fingerprint} vs ${fingerprint}`);
@@ -545,6 +559,8 @@ async function startSshTunnel(hostConfig: HostConfig): Promise<void> {
         try {
             const result = await startSshProxyServer(hostConfig);
             agentToken = (result.token as string) || agentToken;
+            agentPlatform = result.platform;
+            agentArch = result.arch;
             getHostAdapter().debugMessage(`SSH proxy server started on ${sshHost} with port ${result.serverPort}`);
             sshPort = result && result.serverPort ? result.serverPort : undefined;
         } catch (error) {
@@ -600,8 +616,10 @@ async function startSshTunnel(hostConfig: HostConfig): Promise<void> {
             settled = true;
             cleanup();
             sshTunnelProcess = proc;
-            sshTunnelConfig = { sshHost, sshPort, localPort, args, fingerprint, token: agentToken };
+            sshTunnelConfig = { sshHost, sshPort, localPort, args, fingerprint, token: agentToken, platform: agentPlatform, arch: agentArch };
             hostConfig.pvtProxyToken = agentToken;
+            hostConfig.pvtProxyPlatform = agentPlatform;
+            hostConfig.pvtProxyArch = agentArch;
             getHostAdapter().showInfo(`SSH tunnel started: ${cmdString}`);
             getHostAdapter().debugMessage(`SSH tunnel started for ${sshHost} on local port ${localPort}`);
             resolve();
@@ -678,6 +696,8 @@ function clearResolvedProxyFields(hc: HostConfig): void {
     hc.pvtProxyBindHost = undefined;
     hc.pvtProxyPort = undefined;
     hc.pvtProxyToken = undefined;
+    hc.pvtProxyPlatform = undefined;
+    hc.pvtProxyArch = undefined;
     hc.pvtSshTunnelLocalPort = undefined;
     hc.pvtNetworkMode = undefined;
     hc.pvtResolved = undefined;
@@ -739,6 +759,8 @@ async function handleLocalHostConfig(hostConfig: HostConfig): Promise<void> {
                 hostConfig.pvtProxyHost = "127.0.0.1";
                 hostConfig.pvtProxyPort = launchResults.serverPort!;
                 hostConfig.pvtProxyToken = launchResults.token;
+                hostConfig.pvtProxyPlatform = launchResults.platform || os.platform();
+                hostConfig.pvtProxyArch = launchResults.arch || os.arch();
                 resolve();
             })
             .catch((err) => {
@@ -928,6 +950,8 @@ export async function handleHostConfig(hostConfig: HostConfig | undefined, delCo
             hostConfig.pvtProxyHost = "127.0.0.1"; // DA connects to its loopback on the remote host
             hostConfig.pvtProxyPort = current.reverseTunnelPort;
             hostConfig.pvtProxyToken = current.token as string;
+            hostConfig.pvtProxyPlatform = current.platform;
+            hostConfig.pvtProxyArch = current.arch;
         } else if (resolvedMode === "local") {
             // This is allowed only in two circumstances:
             // 1) the user explicitly sets type: "local" -- and this is meant for testing. Not production
@@ -1012,6 +1036,8 @@ export async function handleHostConfig(hostConfig: HostConfig | undefined, delCo
             }
             hostConfig.pvtProxyPort = current.serverPort as number;
             hostConfig.pvtProxyToken = current.token as string;
+            hostConfig.pvtProxyPlatform = current.platform;
+            hostConfig.pvtProxyArch = current.arch;
         } else {
             getHostAdapter().showWarning(`Unknown hostConfig.type "${hostConfig.type}". Proxy server will not be used. Please set hostConfig.type to "local", "ssh", or "auto" (recommended).`);
             delConfig();

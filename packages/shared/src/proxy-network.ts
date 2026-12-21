@@ -89,13 +89,17 @@ export interface ProxyLaunchResults {
     pid?: number;
     /** Wire-protocol generation reported by the running daemon (`0` or undefined if older). */
     protocolVersion?: number;
+    /** Node.js platform reported by the running Probe Agent (`darwin`, `win32`, `linux`). */
+    platform?: string;
+    /** Node.js CPU architecture reported by the running Probe Agent (`x64`, `arm64`, etc.). */
+    arch?: string;
     /** Set when ProxyLaunchPolicy.reverseTunnelSshHost was provided.
      *  The port on the remote SSH host's loopback that forwards back to serverPort here. */
     reverseTunnelPort?: number;
 }
 
 /** Expected Funnel Protocol generation matching `singleton::FUNNEL_PROTOCOL_VERSION` in Rust. */
-export const FUNNEL_PROTOCOL_VERSION = 1;
+export const FUNNEL_PROTOCOL_VERSION = 2;
 
 /** Identifies a specific `mcu-debug-agent` binary cached on the Probe Host. */
 export interface ProxyAgentRef {
@@ -106,7 +110,7 @@ export interface ProxyAgentRef {
 /** Reply returned by `mcu-debug-proxy.ping`. */
 export interface ProxyPingResponse {
     version: string;
-    platform?: NodeJS.Platform;
+    platform: NodeJS.Platform;
     arch?: string;
 }
 

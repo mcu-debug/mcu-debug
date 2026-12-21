@@ -34,7 +34,7 @@ export const PROXY_NAME = "MCU-Debug Proxy Server";
  * (`hasAgent` / `deployAgent*` / `ping` returning `platform` & `arch`).
  * Only bump when the tiny VS Code command contract between the two extensions changes incompatibly.
  */
-export const MIN_PROXY_VERSION = "0.2.2";
+export const MIN_PROXY_VERSION = "0.2.3";
 /**
  * Registered by *this* extension and called by the proxy extension when it activates, passing
  * the same `{ version, platform, arch }` its ping returns. It lets the proxy tell us it has arrived,

@@ -104,3 +104,20 @@ impl std::fmt::Display for CanonicalPath {
         write!(f, "{}", self.path)
     }
 }
+
+pub fn nodejs_platform() -> &'static str {
+    match std::env::consts::OS {
+        "macos" => "darwin",
+        "windows" => "win32",
+        other => other,
+    }
+}
+
+pub fn nodejs_arch() -> &'static str {
+    match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        "x86" => "ia32",
+        other => other,
+    }
+}

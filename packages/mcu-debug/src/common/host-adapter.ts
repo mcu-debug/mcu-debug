@@ -101,6 +101,38 @@ export interface IOutputChannel {
     dispose(): void;
 }
 
+export class AdapterSettings {
+    public settings: { [key: string]: any } = {};
+    constructor() {
+        this.settings = {};
+    }
+
+    initialize(values: { [key: string]: any } = {}) {
+        this.settings = {};
+        for (const key in values) {
+            if (values.hasOwnProperty(key)) {
+                this.settings[key] = values[key];
+            }
+        }
+    }
+    addSetting(key: string, value: any) {
+        if (value !== undefined) {
+            this.settings[key] = value;
+        } else {
+            delete this.settings[key];
+        }
+    }
+    getSetting<T>(key: string): T | undefined {
+        return this.settings[key] as T | undefined;
+    }
+    hasSetting(key: string): boolean {
+        return this.settings.hasOwnProperty(key);
+    }
+    removeSetting(key: string): void {
+        delete this.settings[key];
+    }
+}
+
 /**
  * Abstraction layer over the host environment (VS Code extension or CLI).
  *
@@ -108,10 +140,14 @@ export interface IOutputChannel {
  * `frontend/` supplies `VscodeAdapter`; `cli/` will supply `CliAdapter`.
  */
 export interface IHostAdapter {
+    settings: AdapterSettings;
     // ── User-facing diagnostics ──────────────────────────────────────────────
     showError(msg: string): void;
     showWarning(msg: string): void;
     showInfo(msg: string): void;
+
+    // Adapter should initialize its local settings storage.
+    initializeLocalSettings(): void;
 
     // ── Settings bridge ──────────────────────────────────────────────────────
     // VS Code: vscode.workspace.getConfiguration(section).get(key[, defaultValue])

@@ -19,8 +19,6 @@ import {
 } from "../adapter/servers/common";
 import { IHostAdapter } from "./host-adapter";
 import { logger } from "./logger";
-import { PROXY_PING_CMD } from "../frontend/proxy-ext-policy";
-import { ProxyPingResponse } from "@mcu-debug/shared";
 
 // ConfigOptions extends ConfigurationArguments with a string index signature so that
 // dynamic property access (config[propName]) and OS-overlay merges compile cleanly.
@@ -46,20 +44,10 @@ const OPENOCD_VALID_RTOS: string[] = [
 const JLINK_VALID_RTOS: string[] = ["Azure", "ChibiOS", "embOS", "FreeRTOS", "NuttX", "Zephyr"];
 
 export class McuDebugConfigurationProviderBase {
-    public proxyHostEnv: ProxyPingResponse = { version: "unknown", platform: os.platform(), arch: os.arch() };
     constructor(
         protected readonly hostAdapter: IHostAdapter,
         private isCli: boolean = false,
     ) {}
-
-    public async initializeProxyHostEnv() {
-        const env = await this.hostAdapter?.executeProxyCommand<ProxyPingResponse>(PROXY_PING_CMD);
-        if (env) {
-            this.proxyHostEnv.version = env.version || this.proxyHostEnv.version;
-            this.proxyHostEnv.platform = env.platform || os.platform();
-            this.proxyHostEnv.arch = env.arch || os.arch();
-        }
-    }
 
     public provideDebugConfigurations(): { [key: string]: any }[] {
         return [
@@ -76,7 +64,9 @@ export class McuDebugConfigurationProviderBase {
     }
 
     public async resolveDebugConfiguration(folderPath: string | undefined, config: ConfigOptions): Promise<ConfigOptions | undefined> {
-        await this.initializeProxyHostEnv();
+        // For every session, we need to ensure that the local settings are re-initialized based on the
+        // current environment and settings.
+        this.hostAdapter.initializeLocalSettings();
         // The console's TCP server is created on demand, here, rather than at extension startup.
         // This is the first point where a failure to bind it can be reported, and the only one
         // where the user has any context for it.
@@ -248,7 +238,7 @@ export class McuDebugConfigurationProviderBase {
         if (config.armToolchainPath) {
             config.toolchainPath = config.armToolchainPath;
         }
-        this.setOsSpecficConfigSetting(config, undefined, "toolchainPath", "armToolchainPath");
+        this.setOsSpecficConfigSetting(config, process.platform, "toolchainPath", "armToolchainPath");
 
         if (!config.toolchainPath) {
             if (!config.armToolchainPath && config.servertype === "stlink") {
@@ -264,8 +254,8 @@ export class McuDebugConfigurationProviderBase {
             config.toolchainPrefix = this.hostAdapter.getSetting<string>("mcu-debug", "armToolchainPrefix") || "arm-none-eabi";
         }
 
-        this.setOsSpecficConfigSetting(config, undefined, "gdbPath");
-        this.setOsSpecficConfigSetting(config, undefined, "objdumpPath");
+        this.setOsSpecficConfigSetting(config, process.platform, "gdbPath");
+        this.setOsSpecficConfigSetting(config, process.platform, "objdumpPath");
         config.extensionPath = this.hostAdapter.getExtensionPath();
         if (os.platform() === "win32") {
             config.extensionPath = config.extensionPath.replace(/\\/g, "/"); // GDB doesn't interpret the path correctly with backslashes.
@@ -277,6 +267,13 @@ export class McuDebugConfigurationProviderBase {
         if (validationResponse) {
             this.hostAdapter.showError(validationResponse);
             return undefined;
+        }
+
+        // Now that platform specific settings have been collected, perform variable substitution.
+        const localSettings = this.hostAdapter.settings.settings;
+        const nSettings = Object.keys(localSettings).length;
+        if (nSettings > 1) {
+            config = mapConfigStrings(config, (str) => processVarSubstitution(str, localSettings, "config:", (_m) => {}, "none"));
         }
 
         return config;
@@ -393,6 +390,7 @@ export class McuDebugConfigurationProviderBase {
                 return undefined; // Errors already surfaced in handleHostConfig
             }
         }
+        this.resolveServerHostSettings(config, folderPath);
 
         const wsFile = this.hostAdapter.getWorkspaceFilePath();
         let cwd = config.cwd || folderPath || (wsFile ? path.dirname(wsFile) : ".");
@@ -599,25 +597,36 @@ export class McuDebugConfigurationProviderBase {
     }
 
     // Return true if os-specific setting was applied
-    private setOsSpecficConfigSetting_(config: ConfigOptions, configName: string, platform: string | undefined, dstName: string, propName: string = ""): boolean {
+    private setOsSpecficConfigSetting_(config: ConfigOptions, configName: string, platform: string | undefined, dstName: string, propName: string): boolean {
         if (!config[dstName]) {
+            const adapterSettings = this.hostAdapter.settings;
             const printName = propName ? `${dstName} (${propName})` : `${dstName}`;
             const osName = platform || os.platform();
             const osSuffix = osName === "win32" ? "windows" : osName === "darwin" ? "osx" : "linux";
             propName = propName || dstName;
-            const osVal = this.hostAdapter.getSetting<any>(configName, `${propName}.${osSuffix}`);
+            // Do a flat lookup for OS-specific setting first, no section specified
+            const basePropName = `${configName}.${propName}`;
+            // Looking up without a section for OS-specific setting allows a flat lookup
+            let osVal = this.hostAdapter.getSetting<any>("", `${basePropName}.${osSuffix}`);
             if (osVal !== undefined && osVal !== null) {
                 config[dstName] = osVal;
                 logger.debug(`Setting ${printName} for OS override: ${osSuffix}: ${osVal}`);
+                if (!adapterSettings.hasSetting(basePropName)) {
+                    adapterSettings.addSetting(basePropName, osVal);
+                }
                 return true;
             }
+            logger.debug(`No OS-specific setting found for ${printName} (${osSuffix})`);
             const obj = this.hostAdapter.getSetting<any>(configName, propName);
+            // Following code is not needed but is a defensive fallback in case the OS-specific setting was not found
+            // The flat lookup above should have taken care of OS-specific settings, this is just a fallback
             if (obj !== undefined && obj !== null) {
                 if (typeof obj === "object") {
-                    // Not sure when this can happen, but here for cortex-debug compatibility with OS-specific settings
+                    // if a property like 'x.y.x' is set, the x.y is an object and z will be a prop. For us z is the os-specific suffix
+                    // But, this should not happen if the OS-specific setting was already applied
                     const val = obj[osSuffix];
                     if (val !== undefined) {
-                        config[dstName] = obj[osSuffix];
+                        config[dstName] = val;
                         logger.debug(`Setting ${printName} for OS override: ${osSuffix}: ${val}`);
                         return true;
                     }
@@ -631,7 +640,7 @@ export class McuDebugConfigurationProviderBase {
         return false;
     }
 
-    private setOsSpecficConfigSetting(config: ConfigOptions, platform: string | undefined, dstName: string, propName: string = "") {
+    private setOsSpecficConfigSetting(config: ConfigOptions, platform: string, dstName: string, propName: string = "") {
         for (const configName of ["mcu-debug", "cortex-debug"]) {
             this.setOsSpecficConfigSetting_(config, configName, platform, dstName, propName);
             if (platform && platform !== os.platform()) {
@@ -642,8 +651,89 @@ export class McuDebugConfigurationProviderBase {
         }
     }
 
+    /**
+     * Resolve OS-specific settings for executables that run on the Probe Host (`serverpath` and
+     * `stm32cubeprogrammer`). Runs in `resolveDebugConfigurationWithSubstitutedVariables` after
+     * `handleHostConfig` so `config.hostConfig.pvtProxyPlatform` carries the real Probe Host OS
+     * (including direct SSH lab servers), not just the local or UI host.
+     */
+    private resolveServerHostSettings(config: ConfigOptions, folderPath: string | undefined): void {
+        const targetPlatform = (typeof config.hostConfig === "object" && config.hostConfig?.pvtProxyPlatform) || os.platform();
+        const hadServerPath = Boolean(config.serverpath);
+        const hadCubeProg = Boolean(config.stm32cubeprogrammer);
+
+        switch (config.servertype) {
+            case "qemu":
+                this.setOsSpecficConfigSetting(config, targetPlatform, "serverpath", "qemupath");
+                break;
+            case "jlink":
+                this.setOsSpecficConfigSetting(config, targetPlatform, "serverpath", "JLinkGDBServerPath");
+                break;
+            case "openocd":
+                this.setOsSpecficConfigSetting(config, targetPlatform, "serverpath", "openocdPath");
+                break;
+            case "stutil":
+                this.setOsSpecficConfigSetting(config, targetPlatform, "serverpath", "stutilPath");
+                break;
+            case "stlink":
+                this.setOsSpecficConfigSetting(config, targetPlatform, "serverpath", "stlinkPath");
+                this.setOsSpecficConfigSetting(config, targetPlatform, "stm32cubeprogrammer");
+                break;
+            case "probe-rs":
+                this.setOsSpecficConfigSetting(config, targetPlatform, "serverpath", "probeRSPath");
+                break;
+            case "pyocd":
+                this.setOsSpecficConfigSetting(config, targetPlatform, "serverpath", "pyocdPath");
+                break;
+            case "pe":
+                this.setOsSpecficConfigSetting(config, targetPlatform, "serverpath", "PEGDBServerPath");
+                break;
+            default:
+                break;
+        }
+
+        // VS Code's variable substitution already ran between resolveDebugConfiguration and
+        // resolveDebugConfigurationWithSubstitutedVariables, so expand ${workspaceFolder},
+        // ${config:...}, and ${env:...} on any server setting populated from VS Code settings here.
+        const expandSettingValue = (val: string): string => {
+            let out = val;
+            if (folderPath) {
+                out = out.replace(/\$\{workspaceFolder\}/g, folderPath);
+            }
+            const localSettings = this.hostAdapter.settings.settings;
+            if (Object.keys(localSettings).length > 0) {
+                out = processVarSubstitution(out, localSettings, "config:", (_m) => {}, "none");
+            }
+            out = out.replace(/\$\{config:([^}]+)\}/g, (match, key: string) => {
+                const resolved = this.hostAdapter.getSetting<unknown>("", key);
+                return typeof resolved === "string" ? resolved : match;
+            });
+            const envVars: { [key: string]: string } = {};
+            for (const [k, v] of Object.entries(process.env)) {
+                if (typeof v === "string") {
+                    envVars[k] = v;
+                }
+            }
+            if (config.env && typeof config.env === "object") {
+                for (const [k, v] of Object.entries(config.env)) {
+                    if (typeof v === "string") {
+                        envVars[k] = v;
+                    }
+                }
+            }
+            out = processVarSubstitution(out, envVars, "env:", (_m) => {}, "none");
+            return out;
+        };
+
+        if (!hadServerPath && typeof config.serverpath === "string") {
+            config.serverpath = expandSettingValue(config.serverpath);
+        }
+        if (!hadCubeProg && typeof config.stm32cubeprogrammer === "string") {
+            config.stm32cubeprogrammer = expandSettingValue(config.stm32cubeprogrammer);
+        }
+    }
+
     private verifyQEMUConfiguration(config: ConfigOptions): string {
-        this.setOsSpecficConfigSetting(config, this.proxyHostEnv.platform, "serverpath", "qemupath");
         // if (config.qemupath && !config.serverpath) { config.serverpath = config.qemupath; }
 
         if (!config.cpu) {
@@ -676,8 +766,6 @@ export class McuDebugConfigurationProviderBase {
         if (!config.interface) {
             config.interface = "swd";
         }
-
-        this.setOsSpecficConfigSetting(config, this.proxyHostEnv.platform, "serverpath", "JLinkGDBServerPath");
 
         if (!config.device) {
             return "Device Identifier is required for J-Link configurations. " + "Please see https://www.segger.com/downloads/supported-devices.php for supported devices";
@@ -750,7 +838,6 @@ export class McuDebugConfigurationProviderBase {
         if (config.openOCDPath && !config.serverpath) {
             config.serverpath = config.openOCDPath;
         } // Obsolete
-        this.setOsSpecficConfigSetting(config, this.proxyHostEnv.platform, "serverpath", "openocdPath");
 
         if (config.rtos && OPENOCD_VALID_RTOS.indexOf(config.rtos) === -1) {
             return `The following RTOS values are supported by OpenOCD: ${OPENOCD_VALID_RTOS.join(" ")}.` + 'You can always use "auto" and OpenOCD generally does the right thing';
@@ -774,7 +861,6 @@ export class McuDebugConfigurationProviderBase {
         if (config.stutilpath && !config.serverpath) {
             config.serverpath = config.stutilpath;
         } // obsolete
-        this.setOsSpecficConfigSetting(config, this.proxyHostEnv.platform, "serverpath", "stutilPath");
 
         if (config.rtos) {
             return "The st-util GDB Server does not have support for the rtos option.";
@@ -793,8 +879,6 @@ export class McuDebugConfigurationProviderBase {
         if (config.stlinkPath && !config.serverpath) {
             config.serverpath = config.stlinkPath;
         } // Obsolete
-        this.setOsSpecficConfigSetting(config, this.proxyHostEnv.platform, "serverpath", "stlinkPath");
-        this.setOsSpecficConfigSetting(config, this.proxyHostEnv.platform, "stm32cubeprogrammer");
 
         if (config.rtos) {
             return "The ST-Link GDB Server does not have support for the rtos option.";
@@ -807,7 +891,6 @@ export class McuDebugConfigurationProviderBase {
         if (config.probeRSPath && !config.serverpath) {
             config.serverpath = config.probeRSPath;
         }
-        this.setOsSpecficConfigSetting(config, this.proxyHostEnv.platform, "serverpath", "probeRSPath");
 
         if (config.rtos) {
             return "The probe-rs GDB Server does not have support for the rtos option.";
@@ -820,7 +903,6 @@ export class McuDebugConfigurationProviderBase {
         if (config.pyocdPath && !config.serverpath) {
             config.serverpath = config.pyocdPath;
         } // Obsolete
-        this.setOsSpecficConfigSetting(config, this.proxyHostEnv.platform, "serverpath", "pyocdPath");
 
         if (config.rtos) {
             return "The PyOCD GDB Server does not have support for the rtos option.";
@@ -858,8 +940,6 @@ export class McuDebugConfigurationProviderBase {
     }
 
     private verifyPEConfiguration(config: ConfigOptions): string {
-        this.setOsSpecficConfigSetting(config, this.proxyHostEnv.platform, "serverpath", "PEGDBServerPath");
-
         if (config.configFiles && config.configFiles.length > 1) {
             return "Only one pegdbserver Configuration File is allowed.";
         }

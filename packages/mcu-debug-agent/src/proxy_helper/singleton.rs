@@ -29,6 +29,7 @@
 //!
 //! See `docs-internal/Singleton-Tier1-Plan.md`.
 
+use crate::utils::{nodejs_arch, nodejs_platform};
 use std::io::Write;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -113,7 +114,7 @@ pub fn list_instances() -> Result<Vec<Instance>> {
 /// Bumped only on genuinely breaking wire changes. Carried in `Endpoint`, `Discovery`,
 /// and `StatusInfo` so a remote client that ends up reusing a newer running daemon can
 /// tell a compatible minor upgrade from a breaking one. `0` means a proxy predating the field.
-pub const FUNNEL_PROTOCOL_VERSION: u32 = 1;
+pub const FUNNEL_PROTOCOL_VERSION: u32 = 2;
 
 /// `Endpoint::state` for a proxy serving its instance.
 pub const STATE_ACTIVE: &str = "active";
@@ -719,6 +720,12 @@ pub struct Discovery {
     /// about, a parse error is not.
     #[serde(default)]
     pub version: String,
+    /// The platform the proxy is running on, in Node.js terms (`darwin`, `win32`, etc.).
+    #[serde(default)]
+    pub platform: String,
+    /// The CPU architecture the proxy is running on, in Node.js terms (`x64`, `arm64`, etc.).
+    #[serde(default)]
+    pub arch: String,
     /// The build behind that version, with the same reuse caveat: on the reuse path this is the
     /// *running* proxy's build, not ours. Empty from a proxy predating the field.
     #[serde(default)]
@@ -752,6 +759,8 @@ pub fn print_discovery(
     hosts: &[String],
     bind_errors: Vec<BindError>,
 ) {
+    let platform = nodejs_platform();
+    let arch = nodejs_arch();
     let d = Discovery {
         status: "ready".to_string(),
         port,
@@ -762,6 +771,8 @@ pub fn print_discovery(
         token: token.map(|t| t.to_string()),
         hosts: hosts.to_vec(),
         bind_errors,
+        platform: platform.to_string(),
+        arch: arch.to_string(),
     };
     match serde_json::to_string(&d) {
         Ok(line) => println!("{line}"),
@@ -771,7 +782,7 @@ pub fn print_discovery(
             log::error!("failed to serialize discovery: {e}");
             let out_token = token.map(|t| format!(", \"token\": \"{t}\"")).unwrap_or_default();
             println!(
-                "{{\"status\": \"ready\", \"port\": {port}, \"pid\": {pid}, \"version\": \"{version}\", \"build\": \"{build}\", \"protocol_version\": {protocol_version}{out_token}}}"
+                "{{\"status\": \"ready\", \"port\": {port}, \"pid\": {pid}, \"version\": \"{version}\", \"build\": \"{build}\", \"protocol_version\": {protocol_version}{out_token}, \"platform\": \"{platform}\", \"arch\": \"{arch}\"}}",
             );
         }
     }
@@ -814,6 +825,8 @@ mod discovery_version_tests {
             token: Some("deadbeef".to_string()),
             hosts: vec!["127.0.0.1".to_string()],
             bind_errors: Vec::new(),
+            platform: nodejs_platform().to_string(),
+            arch: nodejs_arch().to_string(),
         }
     }
 
@@ -827,6 +840,14 @@ mod discovery_version_tests {
             line.contains(&format!(r#""protocol_version":{FUNNEL_PROTOCOL_VERSION}"#)),
             "missing protocol_version in {line}"
         );
+        assert!(
+            line.contains(&format!(r#""platform":"{}""#, nodejs_platform())),
+            "missing platform in {line}"
+        );
+        assert!(
+            line.contains(&format!(r#""arch":"{}""#, nodejs_arch())),
+            "missing arch in {line}"
+        );
     }
 
     /// A discovery line from a proxy that predates the field must still parse. Those exist in
@@ -839,6 +860,8 @@ mod discovery_version_tests {
         let d: Discovery = serde_json::from_str(old).expect("must tolerate a missing version");
         assert_eq!(d.version, "");
         assert_eq!(d.protocol_version, 0);
+        assert_eq!(d.platform, "");
+        assert_eq!(d.arch, "");
         assert_eq!(d.port, 5689);
     }
 
@@ -848,6 +871,8 @@ mod discovery_version_tests {
         let back: Discovery = serde_json::from_str(&line).unwrap();
         assert_eq!(back.version, "1.2.3");
         assert_eq!(back.protocol_version, FUNNEL_PROTOCOL_VERSION);
+        assert_eq!(back.platform, nodejs_platform());
+        assert_eq!(back.arch, nodejs_arch());
         assert_eq!(back.token.as_deref(), Some("deadbeef"));
     }
 }

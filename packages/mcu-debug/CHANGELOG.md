@@ -4,12 +4,12 @@
 
 ## [Unreleased]
 
-- **Added**: Applies to server path settings like (`openocdPath`, `JLinkGDBServerPath`, etc). Does not apply to `gdbPath`, `armToolchainPath` since they are only used on the local OS). For remote sessions, use the remote platform suffix to determine VSCode os specific setting and fall back to local platformname. Note that the platform specific suffixes are `'windows'`, `'linux'` and `'osx'`. In WSL for instance, the remote platform is `'windows'` and the local platform is `linux`. Example, if a setting `mcu-debug.openocdPath.windows` exist, it will be preferred over `mcu-debug.openocdPath.linux` or `mcu-debug.openocdPath`.
 
 ## [v0.2.3] - 2026-12-??
 
 - **Chore**: There have been a spate of security updates by various open source software modules (TypeScript, JavaScript and Rust) we rely on. Those are now integrated into our extensions. Thanks to GitHub for reporting these.
 - **News**: After 0.2.2 was released, we tested our extensions with **Antigravity and it worked**. We also tested VSCode remoting (WSL, Docker) and it worked. The debug experience was idententical to VSCode. We also tried **Cursor** and it worked fine. However Cursor's performance in WSL seems a bit lagging compared to VSCode/Antigravity where I couldn't even tell that I am in a remote environment. Cursor also did not auto-install the proxy extension automatically like the other IDEs. It appears that cursor does not support Extension Packs
+- **Improved**: GDB-server path settings with OS-specific suffixes (`openocdPath`, `JLinkGDBServerPath`, `stlinkPath`, `stutilPath`, `probeRSPath`, `pyocdPath`, `PEGDBServerPath`, `qemupath`, `stm32cubeprogrammer` with `.windows`, `.linux`, or `.osx`) now resolve using the **Probe Host's** OS (reported by the Probe Agent) rather than the workspace's local OS — covering WSL, Dev Containers, Remote-SSH, and direct SSH lab servers — and fall back to the local OS setting if no Probe Host-specific setting is defined. (Note: if you define an OS-specific setting like `mcu-debug.openocdPath.windows`, avoid also defining the unsuffixed `mcu-debug.openocdPath`, as VS Code will ignore the suffixed key when the unsuffixed string is set.)
 
 ## [v0.2.2] - 2026-12-18
 

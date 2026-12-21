@@ -563,6 +563,8 @@ export interface HostConfig {
     pvtProxyBindHost?: string; // Resolved bind host for proxy helper launch (e.g. "127.0.0.1" or "0.0.0.0")
     pvtProxyPort?: number; // Proxy port — from Discovery JSON (extension-launched) or configured port (daemon)
     pvtProxyToken?: string; // Resolved token: generated for an agent we launch, or taken from ssh.token / proxy.token
+    pvtProxyPlatform?: string; // Node.js platform of the Probe Agent host ("win32", "darwin", "linux")
+    pvtProxyArch?: string; // Node.js CPU architecture of the Probe Agent host ("x64", "arm64", etc.)
     pvtSshTunnelLocalPort?: number; // Local port of the SSH -L tunnel (ssh type only)
     pvtNetworkMode?: string; // Resolved runtime network mode hint (e.g. local, ssh, auto-wsl, auto-dev-container)
     pvtResolved?: boolean; // Whether the config has been resolved and is ready to be used by the DA

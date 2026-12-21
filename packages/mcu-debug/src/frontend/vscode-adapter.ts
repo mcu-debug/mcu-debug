@@ -2,10 +2,10 @@
 import * as vscode from "vscode";
 import * as fs from "fs";
 import type { ProxyLaunchResults } from "@mcu-debug/shared";
-import { ensureRemoteAgentProvisioned, handleDaemonCompatibility } from "./activate-proxy";
+import { ensureRemoteAgentProvisioned, getLastProxyHostEnv, handleDaemonCompatibility } from "./activate-proxy";
 import { PROXY_START_CMD } from "./proxy-ext-policy";
 import { HostConfig, ChainedConfig } from "../adapter/servers/common";
-import { IHostAdapter, ISWORTTView, IOutputChannel, ISerialPortView, IDebugSession } from "../common/host-adapter";
+import { IHostAdapter, ISWORTTView, IOutputChannel, ISerialPortView, IDebugSession, AdapterSettings } from "../common/host-adapter";
 import { handleHostConfig } from "../common/proxy";
 import { GraphConfiguration } from "../common/swo/common";
 import { MCUDebugChannel } from "./dbgmsgs";
@@ -18,6 +18,7 @@ import { SerialParams } from "@mcu-debug/shared/serial-helper/SerialParams";
 
 // It lives here (frontend/) so that common/ stays free of vscode imports.
 export class VscodeAdapter implements IHostAdapter {
+    settings: AdapterSettings = new AdapterSettings();
     constructor(private readonly context: vscode.ExtensionContext) {}
 
     showError(msg: string): void {
@@ -32,23 +33,58 @@ export class VscodeAdapter implements IHostAdapter {
         vscode.window.showInformationMessage(msg);
     }
 
-    getSetting<T>(section: string, key: string, defaultValue?: T): T | undefined {
-        if (!section) {
-            const value = vscode.workspace.getConfiguration().get<any>(key, undefined);
-            if (value !== undefined) {
-                return value;
-            }
-            const parts = key.split(".");
-            if (parts.length >= 2) {
-                section = parts[0];
-                key = parts.slice(1).join(".");
-                // Fall through
-            } else {
-                return defaultValue !== undefined ? defaultValue : undefined;
+    initializeLocalSettings(): void {
+        this.settings = new AdapterSettings();
+        for (const section of ["mcu-debug", "cortex-debug"]) {
+            const cfg = vscode.workspace.getConfiguration(section);
+            this.collectPlatformSettings(cfg, section);
+        }
+    }
+
+    private readonly platforms = ["osx", "windows", "linux"];
+    private collectPlatformSettings(obj: Object, prefix = ""): void {
+        for (const [key, value] of Object.entries(obj)) {
+            const fullKey = prefix ? `${prefix}.${key}` : key;
+
+            // Check if value is a plain nested object (and not null or an array)
+            if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+                this.collectPlatformSettings(value, fullKey);
+            } else if (this.platforms.includes(key)) {
+                this.settings.addSetting(fullKey, value);
             }
         }
-        const cfg = vscode.workspace.getConfiguration(section);
-        return defaultValue !== undefined ? cfg.get<T>(key, defaultValue) : cfg.get<T>(key);
+    }
+
+    getSetting<T>(section: string, key: string, defaultValue?: T): T | undefined {
+        if (section) {
+            // Lookup without any translations for exact section and key first
+            if (this.settings.hasSetting(`${section}.${key}`)) {
+                // An adapter local setting takes precedence over VS Code configuration.
+                return this.settings.getSetting(`${section}.${key}`);
+            }
+            let cfg = vscode.workspace.getConfiguration(section);
+            if (cfg && cfg.has(key)) {
+                const value = cfg.get<T | undefined | null>(key, defaultValue);
+                return value === null || value === undefined ? defaultValue : value;
+            }
+        } else if (this.settings.hasSetting(key)) {
+            return this.settings.getSetting(key);
+        }
+        key = section ? section + "." + key : key;
+        const parts = key.split(".");
+        if (parts.length > 1) {
+            key = parts[parts.length - 1];
+            section = parts.slice(0, parts.length - 1).join(".");
+        } else {
+            const value = vscode.workspace.getConfiguration().get<T | undefined | null>(key, defaultValue);
+            return value === null || value === undefined ? defaultValue : value;
+        }
+        let cfg = vscode.workspace.getConfiguration(section);
+        if (cfg && cfg.has(key)) {
+            const value = cfg.get<T | undefined | null>(key, defaultValue);
+            return value === null || value === undefined ? defaultValue : value;
+        }
+        return defaultValue;
     }
 
     getExtensionPath(): string {
@@ -111,7 +147,17 @@ export class VscodeAdapter implements IHostAdapter {
             const finalArgs = agentRef && args.length < 2 ? [...args, agentRef] : args;
             const result = await vscode.commands.executeCommand<T | null>(command, ...finalArgs);
             if (result && typeof result === "object" && "serverPort" in result) {
-                const ok = await handleDaemonCompatibility(result as unknown as ProxyLaunchResults);
+                const launchRes = result as unknown as ProxyLaunchResults;
+                // Backfill platform/arch from cached ping when talking to an older mcu-debug-proxy
+                // (e.g. 0.2.2) whose startProxyServer predates Discovery platform/arch fields.
+                const hostEnv = getLastProxyHostEnv();
+                if (!launchRes.platform && hostEnv?.platform) {
+                    launchRes.platform = hostEnv.platform;
+                }
+                if (!launchRes.arch && hostEnv?.arch) {
+                    launchRes.arch = hostEnv.arch;
+                }
+                const ok = await handleDaemonCompatibility(launchRes);
                 if (!ok) {
                     return null;
                 }

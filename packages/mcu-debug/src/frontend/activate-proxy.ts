@@ -59,6 +59,12 @@ let ourExtensionPath = "";
 let ourExtensionVersion = "";
 /** Last agent ref provisioned to the Probe Host during this session (reused by proxyStatus). */
 let lastProvisionedAgentRef: ProxyAgentRef | undefined;
+/** Last platform/arch reported by `mcu-debug-proxy.ping` (fallback for older proxy extensions that predate Discovery platform/arch). */
+let lastProxyHostEnv: { platform?: string; arch?: string } | undefined;
+
+export function getLastProxyHostEnv(): { platform?: string; arch?: string } | undefined {
+    return lastProxyHostEnv;
+}
 /** Deduplicates concurrent provisioning requests (e.g. parallel multi-core launches). */
 let inFlightProvision: Promise<ProxyAgentRef | undefined> | null = null;
 /** Memoized SHA-256 keyed by `${filePath}|${mtimeMs}|${size}` so unchanged binaries don't re-hash. */
@@ -390,6 +396,9 @@ export function ensureRemoteAgentProvisioned(extensionPath: string = ourExtensio
         if (!pong) {
             trace("provision.no-proxy", {});
             return undefined;
+        }
+        if (pong.platform || pong.arch) {
+            lastProxyHostEnv = { platform: pong.platform, arch: pong.arch };
         }
         if (!pong.platform || !pong.arch) {
             trace("provision.legacy-proxy", { proxyVersion: pong.version });
