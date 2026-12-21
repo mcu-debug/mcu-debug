@@ -9,3 +9,4 @@ esbuild.js
 dist/metafile.json
 **/*.ts
 bin/**
+**/*.map
