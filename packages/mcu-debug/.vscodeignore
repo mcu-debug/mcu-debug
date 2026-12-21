@@ -1,7 +1,6 @@
 .vscode/**
 .vscode-test/**
 unused/**
-images/unused/**
 out/**
 src/**
 .gitignore
@@ -27,3 +26,6 @@ tmp/**
 **/.#*
 **/*~
 bin/mcu-debug-agent*
+images/unused/**
+images/not-packaged/**
+manifest-src/**
