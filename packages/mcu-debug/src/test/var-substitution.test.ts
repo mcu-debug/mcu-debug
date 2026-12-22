@@ -181,3 +181,13 @@ test("env and envFile substitution keeps every backslash and reports no error", 
         [],
     );
 });
+
+test("alreadyResolved=true reuses a pre-resolved resolveVarMap cleanly", () => {
+    const vars = {
+        ROOT: "C:\\sdk",
+        BIN: "${env:ROOT}\\bin",
+        EXE: "${env:BIN}\\openocd.exe",
+    };
+    const resolved = resolveVarMap(vars, "env:");
+    assert.equal(processVarSubstitution("${env:EXE}", resolved, "env:", undefined, "none", true), "C:\\sdk\\bin\\openocd.exe");
+});

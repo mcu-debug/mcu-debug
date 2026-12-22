@@ -18,7 +18,7 @@ import * as os from "os";
 import path from "path";
 import * as winston from "winston";
 import JSONC from "jsonc-simple-parser";
-import { ConfigurationArguments, mapConfigStrings, substituteProcessEnvVars, substituteEnvVarsInConfig } from "../adapter/servers/common";
+import { ConfigurationArguments, mapConfigStrings, substituteProcessEnvVars, substituteEnvVarsInConfig, getBuiltinsDict } from "../adapter/servers/common";
 import { McuDebugConfigurationProviderBase } from "../common/config-provider";
 import { processVarSubstitution } from "../adapter/servers/common";
 import { getHostAdapter } from "../common/host-adapter";
@@ -218,7 +218,7 @@ export class CLIConfigLoader {
     // references. For now, we'll keep it as two passes since it's simpler and meets our current needs, but we
     // can consider changing it in the future if we find that users want more flexibility in variable referencing.
     private processVarSubstitutions(args: ConfigLoaderArgs, config: any, silent: boolean): any {
-        const builtins = Object.assign({}, args.builtins || CLIConfigLoader.gatherBuiltins()); // Make a copy.
+        const builtins = Object.assign({}, args.builtins || getBuiltinsDict()); // Make a copy.
         // This is a special built-in variable that we want to make available for substitution because we allow that in rttConfig
         builtins.executable = config.executable ?? "";
         const fileName = args.json;
@@ -275,19 +275,6 @@ export class CLIConfigLoader {
             this.logger.error("Failed to process variable substitutions in launch.json: " + (error instanceof Error ? error.message : String(error)));
             process.exit(1);
         }
-    }
-
-    public static gatherBuiltins(rootDir?: string): { [key: string]: any } {
-        const builtins: { [key: string]: any } = {};
-        // Populate built-in variables that can be used in launch.json. Only those that make sense
-        // when no VSCode is involved. For example, ${workspaceFolder} is supported but ${file} is not since there is no file context.
-        builtins.userHome = (os.homedir() || "").replace(/\\/g, "/");
-        builtins.workspaceFolder = (rootDir || process.cwd()).replace(/\\/g, "/");
-        builtins.workspaceFolderBasename = path.basename(builtins.workspaceFolder);
-        builtins.cwd = (rootDir || process.cwd()).replace(/\\/g, "/");
-        builtins.pathSeparator = "/"; // path.sep; We always use '/' as most gnu tools don't work with backslashes even on Windows.
-        builtins["/"] = "/"; // Allow using ${/} as a platform-independent path separator in launch.json
-        return builtins;
     }
 }
 

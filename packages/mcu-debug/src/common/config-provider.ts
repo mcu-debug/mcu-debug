@@ -16,6 +16,8 @@ import {
     resolveRttEngine,
     mapConfigStrings,
     processVarSubstitution,
+    resolveVarMap,
+    getBuiltinsDict,
 } from "../adapter/servers/common";
 import { IHostAdapter } from "./host-adapter";
 import { logger } from "./logger";
@@ -251,7 +253,7 @@ export class McuDebugConfigurationProviderBase {
         }
 
         if (!config.toolchainPrefix) {
-            config.toolchainPrefix = this.hostAdapter.getSetting<string>("mcu-debug", "armToolchainPrefix") || "arm-none-eabi";
+            config.toolchainPrefix = this.hostAdapter.getSetting("mcu-debug", "armToolchainPrefix") || "arm-none-eabi";
         }
 
         this.setOsSpecficConfigSetting(config, process.platform, "gdbPath");
@@ -261,8 +263,16 @@ export class McuDebugConfigurationProviderBase {
             config.extensionPath = config.extensionPath.replace(/\\/g, "/"); // GDB doesn't interpret the path correctly with backslashes.
         }
 
-        config.registerUseNaturalFormat = this.hostAdapter.getSetting<boolean>("mcu-debug", MCUDebugKeys.REGISTER_DISPLAY_MODE, true);
-        config.variableUseNaturalFormat = this.hostAdapter.getSetting<boolean>("mcu-debug", MCUDebugKeys.VARIABLE_DISPLAY_MODE, true);
+        const getBool = (section: string, key: string, defaultValue?: boolean): boolean => {
+            const value = this.hostAdapter.getSetting(section, key);
+            if (value === undefined) {
+                return defaultValue === undefined ? false : defaultValue;
+            }
+            return value.toString().toLowerCase() === "true";
+        };
+
+        config.registerUseNaturalFormat = getBool("mcu-debug", MCUDebugKeys.REGISTER_DISPLAY_MODE, true);
+        config.variableUseNaturalFormat = getBool("mcu-debug", MCUDebugKeys.VARIABLE_DISPLAY_MODE, true);
 
         if (validationResponse) {
             this.hostAdapter.showError(validationResponse);
@@ -270,12 +280,32 @@ export class McuDebugConfigurationProviderBase {
         }
 
         // Now that platform specific settings have been collected, perform variable substitution.
-        const localSettings = this.hostAdapter.settings.settings;
-        const nSettings = Object.keys(localSettings).length;
-        if (nSettings > 1) {
-            config = mapConfigStrings(config, (str) => processVarSubstitution(str, localSettings, "config:", (_m) => {}, "none"));
-        }
+        config = this.substituteMcuConfigVariables(config);
+        return config;
+    }
 
+    // Replace any `${config:mcu-debug.*}` or `${config:cortex-debug.*}` with the corresponding
+    // value from tmpSettings. Lets say, you have x.y.z where z is a platform suffix. You cannot also
+    // have x.y without the platform suffix and expect VSCode to resolve it correctly. localSettings contains
+    // the stripped keys, so we can substitute them safely. So, we replace such references and wrap them with
+    // `${mcuconfig:...}`. This will prevent VSCode from out special variables and we do those ourselves
+    private substituteMcuConfigVariables(config: ConfigOptions) {
+        const tmpSettings: { [key: string]: any } = {};
+        config = mapConfigStrings(config, (str) =>
+            processVarSubstitution(
+                str,
+                {},
+                "config:",
+                (_msg, prop) => {
+                    if (prop && (prop.startsWith("mcu-debug.") || prop.startsWith("cortex-debug."))) {
+                        tmpSettings[prop] = `\${mcuconfig:${prop}}`;
+                    }
+                },
+                "none",
+                true,
+            ),
+        );
+        config = mapConfigStrings(config, (str) => processVarSubstitution(str, tmpSettings, "config:", undefined, "none", true));
         return config;
     }
 
@@ -390,7 +420,9 @@ export class McuDebugConfigurationProviderBase {
                 return undefined; // Errors already surfaced in handleHostConfig
             }
         }
-        this.resolveServerHostSettings(config, folderPath);
+
+        // The following will perform os specific based on server platform and add new properties without the os suffix
+        config = this.resolveServerHostSettings(config, folderPath);
 
         const wsFile = this.hostAdapter.getWorkspaceFilePath();
         let cwd = config.cwd || folderPath || (wsFile ? path.dirname(wsFile) : ".");
@@ -599,7 +631,7 @@ export class McuDebugConfigurationProviderBase {
     // Return true if os-specific setting was applied
     private setOsSpecficConfigSetting_(config: ConfigOptions, configName: string, platform: string | undefined, dstName: string, propName: string): boolean {
         if (!config[dstName]) {
-            const adapterSettings = this.hostAdapter.settings;
+            const adapterSettings = this.hostAdapter.adapterSettings;
             const printName = propName ? `${dstName} (${propName})` : `${dstName}`;
             const osName = platform || os.platform();
             const osSuffix = osName === "win32" ? "windows" : osName === "darwin" ? "osx" : "linux";
@@ -607,21 +639,24 @@ export class McuDebugConfigurationProviderBase {
             // Do a flat lookup for OS-specific setting first, no section specified
             const basePropName = `${configName}.${propName}`;
             // Looking up without a section for OS-specific setting allows a flat lookup
-            let osVal = this.hostAdapter.getSetting<any>("", `${basePropName}.${osSuffix}`);
+            let osVal = this.hostAdapter.getSetting("", `${basePropName}.${osSuffix}`);
             if (osVal !== undefined && osVal !== null) {
                 config[dstName] = osVal;
                 logger.debug(`Setting ${printName} for OS override: ${osSuffix}: ${osVal}`);
                 if (!adapterSettings.hasSetting(basePropName)) {
-                    adapterSettings.addSetting(basePropName, osVal);
+                    adapterSettings.addSetting(basePropName, osVal.toString());
                 }
                 return true;
             }
             logger.debug(`No OS-specific setting found for ${printName} (${osSuffix})`);
-            const obj = this.hostAdapter.getSetting<any>(configName, propName);
+            const obj = this.hostAdapter.getSetting(configName, propName);
             // Following code is not needed but is a defensive fallback in case the OS-specific setting was not found
             // The flat lookup above should have taken care of OS-specific settings, this is just a fallback
             if (obj !== undefined && obj !== null) {
                 if (typeof obj === "object") {
+                    // We should have flattened all OS-specific settings into scalar values by now, so this branch cannot be hit
+                    throw new Error("setOsSpecficConfigSetting: Unexpected object encountered for OS-specific setting");
+                    /*
                     // if a property like 'x.y.x' is set, the x.y is an object and z will be a prop. For us z is the os-specific suffix
                     // But, this should not happen if the OS-specific setting was already applied
                     const val = obj[osSuffix];
@@ -630,6 +665,7 @@ export class McuDebugConfigurationProviderBase {
                         logger.debug(`Setting ${printName} for OS override: ${osSuffix}: ${val}`);
                         return true;
                     }
+                    */
                 } else {
                     config[dstName] = obj;
                     logger.debug(`Setting ${printName} for OS default: ${obj}`);
@@ -643,11 +679,6 @@ export class McuDebugConfigurationProviderBase {
     private setOsSpecficConfigSetting(config: ConfigOptions, platform: string, dstName: string, propName: string = "") {
         for (const configName of ["mcu-debug", "cortex-debug"]) {
             this.setOsSpecficConfigSetting_(config, configName, platform, dstName, propName);
-            if (platform && platform !== os.platform()) {
-                // If the server platform and current platform differ, also apply the OS-specific setting for
-                // the current platform
-                this.setOsSpecficConfigSetting_(config, configName, undefined, dstName, propName);
-            }
         }
     }
 
@@ -657,10 +688,8 @@ export class McuDebugConfigurationProviderBase {
      * `handleHostConfig` so `config.hostConfig.pvtProxyPlatform` carries the real Probe Host OS
      * (including direct SSH lab servers), not just the local or UI host.
      */
-    private resolveServerHostSettings(config: ConfigOptions, folderPath: string | undefined): void {
+    private resolveServerHostSettings(config: ConfigOptions, folderPath: string | undefined): ConfigOptions {
         const targetPlatform = (typeof config.hostConfig === "object" && config.hostConfig?.pvtProxyPlatform) || os.platform();
-        const hadServerPath = Boolean(config.serverpath);
-        const hadCubeProg = Boolean(config.stm32cubeprogrammer);
 
         switch (config.servertype) {
             case "qemu":
@@ -692,45 +721,61 @@ export class McuDebugConfigurationProviderBase {
                 break;
         }
 
-        // VS Code's variable substitution already ran between resolveDebugConfiguration and
-        // resolveDebugConfigurationWithSubstitutedVariables, so expand ${workspaceFolder},
-        // ${config:...}, and ${env:...} on any server setting populated from VS Code settings here.
-        const expandSettingValue = (val: string): string => {
-            let out = val;
-            if (folderPath) {
-                out = out.replace(/\$\{workspaceFolder\}/g, folderPath);
+        const envVars: { [key: string]: string } = {};
+        for (const [k, v] of Object.entries(process.env)) {
+            if (typeof v === "string") {
+                envVars[k] = v;
             }
-            const localSettings = this.hostAdapter.settings.settings;
-            if (Object.keys(localSettings).length > 0) {
-                out = processVarSubstitution(out, localSettings, "config:", (_m) => {}, "none");
-            }
-            out = out.replace(/\$\{config:([^}]+)\}/g, (match, key: string) => {
-                const resolved = this.hostAdapter.getSetting<unknown>("", key);
-                return typeof resolved === "string" ? resolved : match;
-            });
-            const envVars: { [key: string]: string } = {};
-            for (const [k, v] of Object.entries(process.env)) {
+        }
+        if (config.env && typeof config.env === "object") {
+            for (const [k, v] of Object.entries(config.env)) {
                 if (typeof v === "string") {
                     envVars[k] = v;
                 }
             }
-            if (config.env && typeof config.env === "object") {
-                for (const [k, v] of Object.entries(config.env)) {
-                    if (typeof v === "string") {
-                        envVars[k] = v;
-                    }
-                }
-            }
-            out = processVarSubstitution(out, envVars, "env:", (_m) => {}, "none");
-            return out;
-        };
+        }
 
-        if (!hadServerPath && typeof config.serverpath === "string") {
-            config.serverpath = expandSettingValue(config.serverpath);
+        const builtins = folderPath ? getBuiltinsDict(folderPath) : {};
+        // Pre-resolve each variable map once outside `mapConfigStrings` so we don't re-scan every
+        // entry in `process.env` / `adapterSettings` for every string in the launch configuration.
+        const resolvedLocalSettings = resolveVarMap(this.hostAdapter.adapterSettings.settingsDict, "mcuconfig:");
+        const resolvedEnvVars = resolveVarMap(envVars, "env:");
+        const resolvedBuiltins = resolveVarMap(builtins, "");
+        config = mapConfigStrings(config, (str) => this.expandSettingValue(resolvedBuiltins, resolvedEnvVars, resolvedLocalSettings, str));
+        return config;
+    }
+
+    // VS Code's variable substitution already ran between resolveDebugConfiguration and
+    // resolveDebugConfigurationWithSubstitutedVariables, so expand ${mcuconfig:...}, ${config:...},
+    // ${env:...}, and built-in variables across the config until a fixed point (capped against cycles).
+    private expandSettingValue(builtins: { [key: string]: string }, envVars: { [key: string]: string }, localSettings: { [key: string]: string }, val: string): string {
+        if (typeof val !== "string" || !val.includes("${")) {
+            return val;
         }
-        if (!hadCubeProg && typeof config.stm32cubeprogrammer === "string") {
-            config.stm32cubeprogrammer = expandSettingValue(config.stm32cubeprogrammer);
+        const MAX_PASSES = 10;
+        let out = val;
+        for (let pass = 0; pass < MAX_PASSES; pass++) {
+            const before = out;
+            if (out.includes("${mcuconfig:")) {
+                out = processVarSubstitution(out, localSettings, "mcuconfig:", undefined, "none", true);
+            }
+            if (out.includes("${config:")) {
+                out = out.replace(/\$\{config:([^}]+)\}/g, (match, key: string) => {
+                    const resolved = this.hostAdapter.getSetting("", key);
+                    return typeof resolved === "string" ? resolved : match;
+                });
+            }
+            if (out.includes("${env:")) {
+                out = processVarSubstitution(out, envVars, "env:", undefined, "none", true);
+            }
+            if (out.includes("${")) {
+                out = processVarSubstitution(out, builtins, "", undefined, "none", true);
+            }
+            if (out === before || !out.includes("${")) {
+                break;
+            }
         }
+        return out;
     }
 
     private verifyQEMUConfiguration(config: ConfigOptions): string {

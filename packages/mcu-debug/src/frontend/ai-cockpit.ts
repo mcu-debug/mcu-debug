@@ -20,7 +20,7 @@ import * as os from "os";
 import * as ChildProcess from "child_process";
 import { CockpitPanel } from "./views/CockpitPanel";
 import { logger } from "../common/logger";
-import { ConfigurationArguments } from "../adapter/servers/common";
+import { ConfigurationArguments, getBuiltinsDict } from "../adapter/servers/common";
 import { ManagedTab } from "./views/ManagedTab";
 import { CockpitToolbarAction, TabKind, TabState } from "@mcu-debug/shared";
 import { CLIConfigLoader, ConfigLoaderArgs } from "../cli/cli-config-loader";
@@ -202,7 +202,7 @@ export class AICockpit extends ManagedTab {
             json: "", // We are passing a parsed config already, so this a no-op
             config: config.name,
             configParsed: config,
-            builtins: CLIConfigLoader.gatherBuiltins(root.uri.fsPath),
+            builtins: getBuiltinsDict(root.uri.fsPath),
         };
         const configLoader = new CLIConfigLoader(configLoaderArgs, this.logger!, true);
         try {

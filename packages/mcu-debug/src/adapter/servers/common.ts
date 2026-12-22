@@ -1698,7 +1698,7 @@ export function getHelperExecutable(extPath: string): string {
 //
 // References only: escapes are deliberately **not** processed here. Values are data, and on Windows
 // they are full of backslashes -- running escape rules over `C:\Users\me` would eat them.
-export function resolveVarMap(vars: { [key: string]: string }, prefix: string, errFn?: (msg: string) => void): { [key: string]: string } {
+export function resolveVarMap(vars: { [key: string]: string }, prefix: string, errFn?: (msg: string, prop?: string) => void): { [key: string]: string } {
     const esc = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const varNamePat = prefix === "" ? "[^}:]+" : "[^}]+";
     const pattern = `\\$\\{${esc}(${varNamePat})\\}`;
@@ -1737,7 +1737,7 @@ export function resolveVarMap(vars: { [key: string]: string }, prefix: string, e
         // `replace` this recursion performs, and would skip matches in the outer value.
         const out = raw.replace(new RegExp(pattern, "g"), (match, ref: string) => {
             if (vars[ref] === undefined) {
-                errFn?.(`Variable "\${${prefix}${ref}}" not found"`);
+                errFn?.(`Variable "\${${prefix}${ref}}" not found"`, ref);
                 return match;
             }
             const value = expand(ref);
@@ -1759,7 +1759,7 @@ export function resolveVarMap(vars: { [key: string]: string }, prefix: string, e
 
     for (const name of Object.keys(vars)) {
         if (expand(name) === CYCLIC) {
-            errFn?.(`Variable "\${${prefix}${name}}" refers to itself, directly or through another variable; left unsubstituted`);
+            errFn?.(`Variable "\${${prefix}${name}}" refers to itself, directly or through another variable; left unsubstituted`, undefined);
             cyclicNames.add(name);
             resolved[name] = vars[name];
         }
@@ -1777,7 +1777,8 @@ export function mapConfigStrings(value: any, fn: (str: string) => string): any {
         return fn(value);
     }
     if (Array.isArray(value)) {
-        return value.map((v) => mapConfigStrings(v, fn));
+        const mapped = value.map((v) => mapConfigStrings(v, fn));
+        return mapped;
     }
     if (value && typeof value === "object") {
         return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, mapConfigStrings(v, fn)]));
@@ -1796,10 +1797,21 @@ export function mapConfigStrings(value: any, fn: (str: string) => string): any {
  *   Windows path `C:\Users\${VAR}` comes through intact. (A reference to an unknown name is left as is,
  *   which is the only way to keep a literal `${...}` -- VS Code has no escape for it either.)
  */
-export function processVarSubstitution(str: string, vars: { [key: string]: string }, prefix: string, errFn?: (msg: string) => void, escapes: "all" | "none" = "all"): string {
+export function processVarSubstitution(
+    str: string,
+    vars: { [key: string]: string },
+    prefix: string,
+    errFn?: (msg: string, prop?: string) => void,
+    escapes: "all" | "none" = "all",
+    alreadyResolved: boolean = false,
+): string {
     // Values first, document second. See `resolveVarMap` for why one pass over the document is then
     // sufficient, and why running this whole function twice instead is not a substitute for it.
-    vars = resolveVarMap(vars, prefix, errFn);
+    // Callers walking a whole config with `mapConfigStrings` can pre-resolve the map once and pass
+    // `alreadyResolved = true` to avoid re-scanning every entry in `vars` for every string.
+    if (!alreadyResolved) {
+        vars = resolveVarMap(vars, prefix, errFn);
+    }
     const esc = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     // When prefix is empty, exclude ':' from variable names so that ${env:FOO} and ${config:BAR}
     // are not matched as bare variables named "env:FOO" / "config:BAR".
@@ -1825,7 +1837,7 @@ export function processVarSubstitution(str: string, vars: { [key: string]: strin
         if (vars[varName] !== undefined) {
             return vars[varName];
         }
-        errFn?.(`Variable "\${${prefix}${varName}}" not found"`);
+        errFn?.(`Variable "\${${prefix}${varName}}" not found"`, varName);
         return match;
     });
 }
@@ -1950,12 +1962,31 @@ export function substituteEnvVarsInConfig(args: any, errFn?: (msg: string) => vo
     processEnvForConfig(args, errFn); // resolves args.env (merging envFile entries) and clears args.envFile
 
     const env = args.env || {};
+    const resolvedEnv = resolveVarMap(env, "env:", errFn);
     // In each string value, not in the config's JSON text (envFile is absent here, so it is not
     // touched). The text version applied escape rules to JSON's own escapes: any backslash anywhere in
     // the config -- a regex `\\d+`, a Windows path -- made the result unparsable, and the launch failed.
-    const substitutedArgs = mapConfigStrings(args, (str) => processVarSubstitution(str, env, "env:", errFn, "none"));
+    const substitutedArgs = mapConfigStrings(args, (str) => processVarSubstitution(str, resolvedEnv, "env:", errFn, "none", true));
     if (savedEnvFile !== undefined) {
         substitutedArgs.envFile = savedEnvFile;
     }
     return substitutedArgs;
+}
+
+export function isScalar(value: unknown): boolean {
+    const type = typeof value;
+    return type === "string" || type === "number" || type === "boolean" || type === "bigint";
+}
+
+export function getBuiltinsDict(rootDir?: string): { [key: string]: any } {
+    const builtins: { [key: string]: any } = {};
+    // Populate built-in variables that can be used in launch.json. Only those that make sense
+    // when no VSCode is involved. For example, ${workspaceFolder} is supported but ${file} is not since there is no file context.
+    builtins.userHome = (os.homedir() || "").replace(/\\/g, "/");
+    builtins.workspaceFolder = (rootDir || process.cwd()).replace(/\\/g, "/");
+    builtins.workspaceFolderBasename = path.basename(builtins.workspaceFolder);
+    builtins.cwd = (rootDir || process.cwd()).replace(/\\/g, "/");
+    builtins.pathSeparator = "/"; // path.sep; We always use '/' as most gnu tools don't work with backslashes even on Windows.
+    builtins["/"] = "/"; // Allow using ${/} as a platform-independent path separator in launch.json
+    return builtins;
 }

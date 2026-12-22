@@ -17,7 +17,7 @@ import * as path from "path";
 import * as fs from "fs";
 import * as os from "os";
 import { SerialParams } from "@mcu-debug/shared/serial-helper/SerialParams";
-import { HostConfig, ChainedConfig, ConfigurationArguments, processVarSubstitution, getAnyFreePort, mapConfigStrings } from "../adapter/servers/common";
+import { HostConfig, ChainedConfig, ConfigurationArguments, processVarSubstitution, getAnyFreePort, mapConfigStrings, isScalar } from "../adapter/servers/common";
 import { SymbolInformation } from "../adapter/symbols";
 import { AdapterSettings, IDebugSession, IHostAdapter, IOutputChannel, ISerialPortView, ISWORTTView } from "../common/host-adapter";
 import { logger } from "../common/logger";
@@ -87,7 +87,7 @@ function calculateRemoteName(): string | undefined {
 
 export class CliAdapter implements IHostAdapter {
     private readonly remoteName: string | undefined;
-    public settings: AdapterSettings = new AdapterSettings();
+    public adapterSettings: AdapterSettings = new AdapterSettings();
     private serialPortViews: CLISerialPortView[] = [];
     private consolePort: number = 0;
     constructor(private cliArgs: { json: string; config: string; settings?: string }) {
@@ -104,9 +104,13 @@ export class CliAdapter implements IHostAdapter {
     showInfo(msg: string): void {
         logger.info(msg);
     }
-    getSetting<T>(section: string, key: string, defaultValue?: T): T | undefined {
+    getSetting(section: string, key: string, defaultValue?: any): string | undefined {
+        if (defaultValue !== undefined && !isScalar(defaultValue)) {
+            throw new Error("cli-adapter:getSetting:defaultValue must be a scalar value");
+        }
+        defaultValue = defaultValue === undefined ? undefined : defaultValue.toString();
         const fullKey = section ? `${section}.${key}` : key;
-        const value = this.settings.getSetting<T>(fullKey);
+        const value = this.adapterSettings.getSetting(fullKey);
         return value !== undefined ? value : defaultValue;
     }
     getExtensionPath(): string {
@@ -203,9 +207,9 @@ export class CliAdapter implements IHostAdapter {
     // This emulates VSCode behavior for platform-specific settings in the CLI mode.
     // If both the platform-specific setting and the generic setting exist, the generic setting takes precedence.
     // and the platform-specific setting is never used/seen if the generic setting exists.
-    private sanitizePlatformSpecificSettings(settings: { [key: string]: any }): void {
+    private sanitizePlatformSpecificSettings(settings: { [key: string]: string }): void {
         const platSuffixes = Object.values(this.platforms);
-        const newSettings: { [key: string]: any } = { ...settings };
+        const newSettings: { [key: string]: string } = { ...settings };
         for (const key of Object.keys(settings)) {
             if (!newSettings.hasOwnProperty(key)) {
                 continue; // Already deleted or not present in newSettings, skip it.
@@ -227,7 +231,28 @@ export class CliAdapter implements IHostAdapter {
                 }
             }
         }
-        this.settings.initialize(newSettings);
+        this.adapterSettings.initialize(newSettings);
+    }
+
+    private flattenSettings(obj: object): { [key: string]: string } {
+        const result: { [key: string]: string } = {};
+        const recurse = (prefix: string, value: any) => {
+            if (typeof value === "object" && value !== null) {
+                for (const key of Object.keys(value)) {
+                    recurse(prefix ? `${prefix}.${key}` : key, value[key]);
+                }
+            } else if (Array.isArray(value)) {
+                for (let i = 0; i < value.length; i++) {
+                    recurse(`${prefix}[${i}]`, value[i]);
+                }
+            } else if (isScalar(value)) {
+                result[prefix] = value.toString();
+            } else {
+                logger.warn(`Skipping non-scalar value at ${prefix}`);
+            }
+        };
+        recurse("", obj);
+        return result;
     }
 
     private initSettings() {
@@ -235,9 +260,9 @@ export class CliAdapter implements IHostAdapter {
         const settingsFiles = [os.homedir() + "/.mcu-debug/settings.json", settingsFile].filter((f) => f !== undefined) as string[];
         for (const file of settingsFiles) {
             if (fs.existsSync(file)) {
-                let newSettings: { [key: string]: any } = {};
+                let newSettings: { [key: string]: string } = {};
                 try {
-                    newSettings = JSONC.parse(fs.readFileSync(file, "utf8")) as { [key: string]: any };
+                    newSettings = this.flattenSettings(JSONC.parse(fs.readFileSync(file, "utf8")));
                     this.sanitizePlatformSpecificSettings(newSettings);
                 } catch (error) {
                     logger.error("Failed to load configuration from settings file: " + (error instanceof Error ? error.message : String(error)));
@@ -246,7 +271,7 @@ export class CliAdapter implements IHostAdapter {
                 // Replace any variable that is referenced in the configuration with a value from the previous
                 // settings -- in the parsed values, not the file's text, where the escape rules mangled JSON's
                 // own escapes (a Windows path `C:\\tools` came back with a tab in it).
-                const allSettings = { ...this.settings.settings, ...newSettings }; // Use both new and old settings for variable substitution
+                const allSettings = { ...this.adapterSettings.settingsDict, ...newSettings }; // Use both new and old settings for variable substitution
                 newSettings = mapConfigStrings(newSettings, (str) =>
                     processVarSubstitution(
                         str,
@@ -259,7 +284,7 @@ export class CliAdapter implements IHostAdapter {
                     ),
                 );
                 // Merge the old and processed new settings
-                this.settings.initialize({ ...this.settings.settings, ...newSettings });
+                this.adapterSettings.initialize({ ...this.adapterSettings.settingsDict, ...newSettings });
             } else if (file !== settingsFiles[0]) {
                 // Don't warn about the default settings file if it doesn't exist
                 logger.warn(`Settings file ${file} does not exist.`);
@@ -268,7 +293,7 @@ export class CliAdapter implements IHostAdapter {
     }
 
     public getSettings(): { [key: string]: any } {
-        return this.settings.settings;
+        return this.adapterSettings.settingsDict;
     }
 }
 

@@ -102,34 +102,30 @@ export interface IOutputChannel {
 }
 
 export class AdapterSettings {
-    public settings: { [key: string]: any } = {};
+    public settingsDict: { [key: string]: string } = {};
     constructor() {
-        this.settings = {};
+        this.settingsDict = {};
     }
 
-    initialize(values: { [key: string]: any } = {}) {
-        this.settings = {};
+    initialize(values: { [key: string]: string } = {}) {
+        this.settingsDict = {};
         for (const key in values) {
             if (values.hasOwnProperty(key)) {
-                this.settings[key] = values[key];
+                this.settingsDict[key] = values[key];
             }
         }
     }
-    addSetting(key: string, value: any) {
-        if (value !== undefined) {
-            this.settings[key] = value;
-        } else {
-            delete this.settings[key];
-        }
+    addSetting(key: string, value: string) {
+        this.settingsDict[key] = value;
     }
-    getSetting<T>(key: string): T | undefined {
-        return this.settings[key] as T | undefined;
+    getSetting(key: string): string | undefined {
+        return this.settingsDict[key];
     }
     hasSetting(key: string): boolean {
-        return this.settings.hasOwnProperty(key);
+        return this.settingsDict.hasOwnProperty(key);
     }
     removeSetting(key: string): void {
-        delete this.settings[key];
+        delete this.settingsDict[key];
     }
 }
 
@@ -140,7 +136,7 @@ export class AdapterSettings {
  * `frontend/` supplies `VscodeAdapter`; `cli/` will supply `CliAdapter`.
  */
 export interface IHostAdapter {
-    settings: AdapterSettings;
+    adapterSettings: AdapterSettings;
     // ── User-facing diagnostics ──────────────────────────────────────────────
     showError(msg: string): void;
     showWarning(msg: string): void;
@@ -152,8 +148,7 @@ export interface IHostAdapter {
     // ── Settings bridge ──────────────────────────────────────────────────────
     // VS Code: vscode.workspace.getConfiguration(section).get(key[, defaultValue])
     // CLI:     .vscode/settings.json → ~/.mcu-debug/settings.json
-    getSetting<T>(section: string, key: string, defaultValue: T): T;
-    getSetting<T>(section: string, key: string): T | undefined;
+    getSetting(section: string, key: string, defaultValue?: string): string | undefined;
 
     // ── Extension / context info ─────────────────────────────────────────────
     /** Absolute path to the extension installation directory. */
