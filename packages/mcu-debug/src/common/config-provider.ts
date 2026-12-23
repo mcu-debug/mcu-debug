@@ -83,15 +83,6 @@ export class McuDebugConfigurationProviderBase {
             this.hostAdapter.showError("GDB server console not yet ready. Please try again. Report this problem");
             return undefined;
         }
-        let errs: string[] = [];
-        config = substituteEnvVarsInConfig(config, (msg) => {
-            errs.push(msg);
-        });
-
-        if (errs.length > 0) {
-            this.hostAdapter.showError("Errors in environment variable substitution from env or envFile:\n" + errs.join("\n"));
-            return undefined;
-        }
         config.pvtGdbServerConsolePort = port;
         config.pvtAvoidPorts = this.hostAdapter.getUsedPorts();
 
