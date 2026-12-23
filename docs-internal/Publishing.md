@@ -3,7 +3,7 @@
 How releases actually get out the door. Most of this is not recoverable from the code, and a
 couple of the rules exist because of things that went wrong on other extensions.
 
-Driver script: `scripts/prepare-release.js`. Packaging: `scripts/package-extensions.sh`.
+Driver script: `scripts/prepare-release.mts`. Packaging: `scripts/package-extensions.sh`.
 
 ---
 
@@ -45,7 +45,7 @@ they cannot appear in `--dryrun` output or in another user's `ps`.
 Marketplace does not support semver pre-release tags, only `major.minor.patch`, and a
 pre-release and a stable release cannot share a version number.
 
-Both `package-extensions.sh` and `prepare-release.js` derive this from each extension's own
+Both `package-extensions.sh` and `prepare-release.mts` derive this from each extension's own
 `package.json` independently (`packages/mcu-debug/package.json` and
 `packages/mcu-debug-proxy/package.json`), so `npm run package` on its own produces correctly-marked
 VSIX files even when the two extensions are on different versions.
@@ -69,7 +69,7 @@ actually consume these.
 ## Independent proxy versioning & changelog sections
 
 `mcu-debug-proxy` is a pure-TypeScript UI shim versioned independently from `mcu-debug` (see
-[Proxy-Versioning-Plan.md](./Proxy-Versioning-Plan.md)). `prepare-release.js` checks each extension
+[Proxy-Versioning-Plan.md](./Proxy-Versioning-Plan.md)). `prepare-release.mts` checks each extension
 against its own release tag:
 
 - `mcu-debug` -> `v<mainVersion>`
@@ -94,7 +94,7 @@ historical entries.
 
 ## Order: proxy first (when both ship), then main
 
-When both extensions are being released together, `prepare-release.js` publishes `mcu-debug-proxy`
+When both extensions are being released together, `prepare-release.mts` publishes `mcu-debug-proxy`
 before `mcu-debug`. Two reasons:
 
 1. **Minimum version availability at install time.** The proxy is *no longer* in

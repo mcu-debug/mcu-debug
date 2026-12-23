@@ -18,7 +18,7 @@ if [[ "${CI:-}" == "true" ]] && command -v cross >/dev/null 2>&1; then
 fi
 
 # Pre-release marking must happen at PACKAGE time, not publish time: the flag is baked into
-# the VSIX. Convention (shared with prepare-release.js): odd minor version => pre-release.
+# the VSIX. Convention (shared with prepare-release.mts): odd minor version => pre-release.
 # Each extension derives its own flag from its own package.json since mcu-debug-proxy is
 # versioned independently as a pure-TS UI shim.
 prerelease_flag_for() {
@@ -51,7 +51,7 @@ echo ""
 
 # This is the one place packaging builds Rust: `vscode:prepublish` (run by `vsce package` below)
 # only checks the binaries exist (in mcu-debug; mcu-debug-proxy is pure TS with no binaries).
-# MCU_DEBUG_RUST_PREBUILT=1 skips it when the caller has just built them -- prepare-release.js
+# MCU_DEBUG_RUST_PREBUILT=1 skips it when the caller has just built them -- prepare-release.mts
 # does, since its `npm run build` already ran a prod Rust build.
 if [[ "${MCU_DEBUG_RUST_PREBUILT:-}" == "1" ]]; then
 	echo "==> Skipping Rust build (MCU_DEBUG_RUST_PREBUILT=1)"

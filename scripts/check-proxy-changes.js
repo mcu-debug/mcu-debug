@@ -139,6 +139,8 @@ function isIgnoredFile(relPath) {
 
 /**
  * Inspect git diff between the last released proxy tag and HEAD.
+ *
+ * @param {{ repoRoot?: string, proxyVersion?: string, proxyTag?: string }} [options]
  */
 function checkProxyChanges({ repoRoot = path.resolve(__dirname, ".."), proxyVersion, proxyTag } = {}) {
     if (!proxyVersion) {

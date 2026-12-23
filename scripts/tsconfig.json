@@ -1,0 +1,20 @@
+{
+    // Type-check only: the .mts scripts run directly under Node's type stripping.
+    //   npx tsc -p scripts
+    "compilerOptions": {
+        "target": "es2023",
+        "module": "nodenext",
+        "moduleResolution": "nodenext",
+        "strict": true,
+        "noEmit": true,
+        "erasableSyntaxOnly": true,
+        "verbatimModuleSyntax": true,
+        "allowJs": true,
+        "checkJs": false,
+        "skipLibCheck": true,
+        // The repo root has no @types/node of its own; borrow the workspace's pinned copy.
+        "typeRoots": ["../packages/mcu-debug/node_modules/@types"],
+        "types": ["node"]
+    },
+    "files": ["prepare-release.mts"]
+}

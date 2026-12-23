@@ -14,7 +14,8 @@
     "check:cockpit": "npm run typecheck --workspace=packages/mcu-debug/src/webviews/cockpit",
     "check:proxy-changes": "node scripts/check-proxy-changes.js",
     "check:shared-package:exports": "node scripts/check-shared-package-exports.js",
-    "check:shared-package": "npm run compile --workspace=packages/shared && npm run check:shared-package:exports && npm run update-commit-hash --workspace=packages/mcu-debug && npm run check-types --workspace=packages/mcu-debug && npm run check-types --workspace=packages/mcu-debug-proxy",
+    "check:scripts": "tsc -p scripts",
+    "check:shared-package": "npm run compile --workspace=packages/shared && npm run check:shared-package:exports && npm run update-commit-hash --workspace=packages/mcu-debug && npm run check-types --workspace=packages/mcu-debug && npm run check-types --workspace=packages/mcu-debug-proxy && npm run check:scripts",
     "version:sync": "node ./scripts/sync-versions.js",
     "build:rust:dev": "npm run build:rust:dev --workspace=packages/mcu-debug",
     "build:rust:prod": "npm run build:rust:prod --workspace=packages/mcu-debug",
@@ -33,12 +34,12 @@
     "fmt:ts:check": "prettier --check \"**/*.{ts,tsx,js,mjs,cjs}\"",
     "test:all": "npm run test:rust && npm test",
     "hooks:install": "node scripts/install-git-hooks.js",
-    "publish": "       node scripts/prepare-release.js --publish --vsx-force --vsx-also",
-    "publish:dryrun": "node scripts/prepare-release.js --publish --vsx-force --vsx-also --dryrun",
+    "publish": "npm run check:scripts && node scripts/prepare-release.mts --publish --vsx-force --vsx-also",
+    "publish:dryrun": "npm run check:scripts && node scripts/prepare-release.mts --publish --vsx-force --vsx-also --dryrun",
     "push-artifacts": "node scripts/sync-artifacts.mjs --push",
     "pull-artifacts": "node scripts/sync-artifacts.mjs --pull",
     "run-extensions": "node scripts/run-artifacts.mjs",
-    "release": "node scripts/prepare-release.js"
+    "release": "npm run check:scripts && node scripts/prepare-release.mts"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",

@@ -1,7 +1,11 @@
 /*
  * Release driver for the mcu-debug monorepo.
  *
- *   node scripts/prepare-release.js <notes.md> [--publish] [--vsx-also] [--dryrun]
+ *   node scripts/prepare-release.mts <notes.md> [--publish] [--vsx-also] [--dryrun]
+ *
+ * Runs directly under Node's built-in type stripping (Node >= 22.18 / 23.6): no build step.
+ * Only erasable TypeScript syntax is allowed (no enums, namespaces, or parameter properties).
+ * Type-check with: npx tsc -p scripts
  *
  * Without --publish this only *prepares* a release: build, package, tag, and create the
  * GitHub release with both VSIX assets attached. With --publish it additionally pushes
@@ -24,41 +28,130 @@
  *    to the GitHub release, via `vsce publish --packagePath`. Letting vsce rebuild would
  *    ship bits nobody tested.
  *
- * Tokens are passed through the environment (VSCE_PAT / OVSX_PAT), never on the command
- * line, so they cannot leak into --dryrun output or another user's `ps`.
+ * Tokens: with --publish (and not --dryrun) the script prompts for the PATs at startup, with
+ * echo suppressed, so they can be pasted in. They are handed to vsce/ovsx only through the
+ * child's environment (VSCE_PAT / OVSX_PAT), never on the command line, so they cannot leak
+ * into --dryrun output or another user's `ps`.
  */
 
-const { execSync, spawnSync } = require("child_process");
-const fs = require("fs");
-const os = require("os");
-const path = require("path");
-const { checkProxyChanges } = require("./check-proxy-changes");
+import { execSync, spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import * as readline from "node:readline/promises";
+import { Writable } from "node:stream";
+import { checkProxyChanges } from "./check-proxy-changes.js";
+
+type Version = [number, number, number];
+
+type TagState = "new" | "at-head-unpushed" | "released-at-head" | "released-earlier";
+
+interface ExtensionPlan {
+    changed: boolean;
+    shouldPublish: boolean;
+    shouldTag: boolean;
+    shouldPushTag: boolean;
+    shouldReleaseGh: boolean;
+}
+
+interface Options {
+    notesPath: string | null;
+    doPublish: boolean;
+    vsxAlso: boolean;
+    vsxForce: boolean;
+    allowStaleProxy: boolean;
+}
+
+interface PublishTarget {
+    name: string;
+    version: string;
+    vsix: string;
+    preRelease: boolean;
+}
+
+const repoRoot = path.join(import.meta.dirname, "..");
 
 let isDryRun = false;
+let vscePat = "";
+let ovsxPat = "";
 
-function log(msg) {
+function log(msg: string): void {
     console.log(`\n==> ${msg}`);
 }
 
-function warn(msg) {
+function warn(msg: string): void {
     console.warn(`[WARN] ${msg}`);
 }
 
-function error(msg) {
+function error(msg: string): never {
     console.error(`\n[ERROR] ${msg}`);
     process.exit(1);
 }
 
+function errorMessage(e: unknown): string {
+    return e instanceof Error ? e.message : String(e);
+}
+
 /** Read-only command whose output we need. Always runs, even in a dry run. */
-function capture(cmd) {
+function capture(cmd: string): string {
     return execSync(cmd).toString().trim();
+}
+
+/**
+ * Prompt for one or more secrets on the terminal, with keystroke echo suppressed so a
+ * pasted PAT never appears on screen or in scrollback. Answers are returned in label order.
+ */
+async function promptSecrets(...labels: string[]): Promise<string[]> {
+    if (!process.stdin.isTTY) {
+        error("Prompting for PATs needs an interactive terminal (stdin is not a TTY).");
+    }
+    // readline echoes everything it is given through `output`; routing that through a
+    // switchable sink is what hides the secret while still letting the label print.
+    let muted = false;
+    const output = new Writable({
+        write(chunk, encoding, callback) {
+            if (!muted) {
+                process.stdout.write(chunk, encoding);
+            }
+            callback();
+        },
+    });
+    const rl = readline.createInterface({ input: process.stdin, output, terminal: true });
+    // In terminal mode readline swallows Ctrl-C; without this the prompt cannot be aborted.
+    rl.on("SIGINT", () => {
+        rl.close();
+        process.stdout.write("\n");
+        process.exit(130);
+    });
+
+    const answers: string[] = [];
+    try {
+        for (const label of labels) {
+            let answer = "";
+            while (!answer) {
+                process.stdout.write(`${label}: `);
+                muted = true;
+                answer = (await rl.question("")).trim();
+                muted = false;
+                process.stdout.write("\n");
+                if (!answer) {
+                    warn(`${label} cannot be empty.`);
+                }
+            }
+            answers.push(answer);
+        }
+    } finally {
+        muted = false;
+        rl.close();
+    }
+    return answers;
 }
 
 /**
  * A command with side effects. In a dry run it is printed and skipped.
  * `extraEnv` keeps secrets out of argv.
  */
-function runCmd(args, extraEnv) {
+function runCmd(args: string[] | string, extraEnv?: Record<string, string>): void {
     const printable = Array.isArray(args) ? args.join(" ") : args;
     if (isDryRun) {
         console.log(`[dryrun] ${printable}`);
@@ -79,7 +172,7 @@ function runCmd(args, extraEnv) {
 }
 
 /** `[1, 2, 3]` style comparison, negative / zero / positive like any other comparator. */
-function compareVersions(a, b) {
+export function compareVersions(a: Version, b: Version): number {
     for (let i = 0; i < 3; i++) {
         if (a[i] !== b[i]) {
             return a[i] - b[i];
@@ -100,8 +193,8 @@ function compareVersions(a, b) {
  *
  * Returns null for a heading with no version in it at all, such as `[Unreleased]`.
  */
-function parseHeadingRange(inner) {
-    const found = [...inner.matchAll(/v?-?(\d+)\.(\d+)\.(\d+)/g)].map((m) => [Number(m[1]), Number(m[2]), Number(m[3])]);
+export function parseHeadingRange(inner: string): { lo: Version; hi: Version } | null {
+    const found = [...inner.matchAll(/v?-?(\d+)\.(\d+)\.(\d+)/g)].map((m): Version => [Number(m[1]), Number(m[2]), Number(m[3])]);
     if (found.length === 0) {
         return null;
     }
@@ -113,14 +206,14 @@ function parseHeadingRange(inner) {
  * heading that covers it and the next `## ` heading. Returning the changelog text means the
  * GitHub release body and the Marketplace changelog tab cannot drift apart.
  */
-function extractChangelogSection(changelogPath, version) {
+export function extractChangelogSection(changelogPath: string, version: string): string | null {
     if (!fs.existsSync(changelogPath)) {
         return null;
     }
     const lines = fs.readFileSync(changelogPath, "utf8").split("\n");
     const exactRe = new RegExp(`^##\\s+\\[?v?${version.replace(/\./g, "\\.")}\\]?`);
     const parsed = version.match(/^(\d+)\.(\d+)\.(\d+)/);
-    const target = parsed ? [Number(parsed[1]), Number(parsed[2]), Number(parsed[3])] : null;
+    const target: Version | null = parsed ? [Number(parsed[1]), Number(parsed[2]), Number(parsed[3])] : null;
 
     const start = lines.findIndex((line) => {
         if (!/^##\s/.test(line)) {
@@ -128,7 +221,7 @@ function extractChangelogSection(changelogPath, version) {
         }
         const inner = line.match(/^##\s+\[([^\]]+)\]/);
         const range = inner && target ? parseHeadingRange(inner[1]) : null;
-        if (range) {
+        if (range && target) {
             return compareVersions(target, range.lo) >= 0 && compareVersions(target, range.hi) <= 0;
         }
         // Headings without brackets keep the original exact-match behaviour.
@@ -143,29 +236,31 @@ function extractChangelogSection(changelogPath, version) {
     return body || null;
 }
 
-function usage(code) {
-    console.log("Usage: node scripts/prepare-release.js [path-to-release-notes.md] [options]");
+function usage(code: number): never {
+    console.log("Usage: node scripts/prepare-release.mts [path-to-release-notes.md] [options]");
     console.log("");
     console.log("  If no notes file is given, the section for the current version is taken from");
     console.log("  packages/mcu-debug/CHANGELOG.md.");
     console.log("");
     console.log("  --publish     Also publish both extensions to the VS Code Marketplace.");
     console.log("                Without this, only package + tag + GitHub release are done.");
-    console.log("  --vsx-also    Additionally publish to Open VSX. Ignored for pre-releases.");
-    console.log("  --vsx-force   Additionally publish to Open VSX. pre-releases flag ignored.");
+    console.log("  --vsx-also    Additionally publish to Open VSX. Pre-releases are skipped.");
+    console.log("  --vsx-force   Like --vsx-also, but also publish pre-releases (as stable).");
     console.log("  --allow-stale-proxy  Proceed even if mcu-debug-proxy has unreleased changes since its last tag.");
     console.log("  --dryrun      Print every mutating command instead of running it.");
     console.log("  -h, --help    Show this help.");
     console.log("");
-    console.log("Environment (only needed with --publish):");
-    console.log("  VSCE_MD       Personal Access Token for the VS Code Marketplace.");
-    console.log("  OPEN_VSX_PAT  Personal Access Token for Open VSX (with --vsx-also).");
+    console.log("With --publish (and not --dryrun) you are prompted at startup for the");
+    console.log("VS Code Marketplace PAT, and the Open VSX PAT with --vsx-also / --vsx-force.");
+    console.log("Input is not echoed, so the tokens can be pasted.");
+    console.log("");
+    console.log("Environment:");
     console.log("  MDBG_ALLOW_STALE_PROXY=1  Same as --allow-stale-proxy (useful with `npm run publish`).");
     process.exit(code);
 }
 
-function parseArgs() {
-    const opts = {
+function parseArgs(): Options {
+    const opts: Options = {
         notesPath: null,
         doPublish: false,
         vsxAlso: false,
@@ -177,7 +272,6 @@ function parseArgs() {
             case "-h":
             case "--help":
                 usage(0);
-                break;
             case "--publish":
                 opts.doPublish = true;
                 break;
@@ -206,21 +300,25 @@ function parseArgs() {
                 opts.notesPath = arg;
         }
     }
+    // --vsx-force is a stronger --vsx-also, not a separate switch.
+    if (opts.vsxForce) {
+        opts.vsxAlso = true;
+    }
     return opts;
 }
 
 /** Shared convention with package-extensions.sh: odd minor version means pre-release. */
-function isPreRelease(version) {
+function isPreRelease(version: string): boolean {
     return parseInt(version.split(".")[1], 10) % 2 === 1;
 }
 
-function readVersion(pkgRelPath) {
-    const pkgPath = path.join(__dirname, "..", pkgRelPath);
+function readVersion(pkgRelPath: string): string {
+    const pkgPath = path.join(repoRoot, pkgRelPath);
     if (!fs.existsSync(pkgPath)) {
         error(`Could not find ${pkgRelPath} at: ${pkgPath}`);
     }
-    const version = JSON.parse(fs.readFileSync(pkgPath, "utf8")).version;
-    if (!version) {
+    const version: unknown = JSON.parse(fs.readFileSync(pkgPath, "utf8")).version;
+    if (typeof version !== "string" || !version) {
         error(`"version" property not found in ${pkgRelPath}`);
     }
     return version;
@@ -233,7 +331,7 @@ function readVersion(pkgRelPath) {
  *   - "released-at-head": needs publish only (if --publish); tag + GitHub release already done
  *   - "released-earlier": unchanged since an earlier release — skip completely
  */
-function planExtensionActions(tagState, doPublish) {
+export function planExtensionActions(tagState: TagState, doPublish: boolean): ExtensionPlan {
     if (tagState === "released-earlier") {
         return { changed: false, shouldPublish: false, shouldTag: false, shouldPushTag: false, shouldReleaseGh: false };
     }
@@ -246,7 +344,7 @@ function planExtensionActions(tagState, doPublish) {
     return { changed: true, shouldPublish: doPublish, shouldTag: true, shouldPushTag: true, shouldReleaseGh: true };
 }
 
-function inspectTagState(tag, headCommit, precondition) {
+function inspectTagState(tag: string, headCommit: string, precondition: (msg: string) => void): TagState {
     const localTag = capture(`git tag -l ${tag}`) === tag;
     let remoteTag = false;
     let remoteCommit = "";
@@ -259,7 +357,7 @@ function inspectTagState(tag, headCommit, precondition) {
             remoteCommit = (peeled || lines[0]).split(/\s+/)[0];
         }
     } catch (e) {
-        precondition(`Failed to check remote tags for ${tag}: ${e.message}`);
+        precondition(`Failed to check remote tags for ${tag}: ${errorMessage(e)}`);
     }
     if (localTag) {
         const tagCommit = capture(`git rev-parse refs/tags/${tag}^{commit}`);
@@ -279,7 +377,7 @@ function inspectTagState(tag, headCommit, precondition) {
  * shipped under the combined `v<version>` tag. Detect that so an unchanged legacy proxy version
  * (e.g. 0.2.1) is recognized as already released rather than republished.
  */
-function wasProxyReleasedUnderLegacyTag(proxyVersion, headCommit) {
+function wasProxyReleasedUnderLegacyTag(proxyVersion: string, headCommit: string): boolean {
     const legacyTag = `v${proxyVersion}`;
     if (capture(`git tag -l ${legacyTag}`) !== legacyTag) {
         return false;
@@ -296,33 +394,53 @@ function wasProxyReleasedUnderLegacyTag(proxyVersion, headCommit) {
     }
 }
 
-function main() {
-    const opts = parseArgs();
-
+function removeTempNotes(notesPath: string): void {
     if (isDryRun) {
-        console.log("*** DRY RUN — no command with side effects will be executed ***");
+        return;
     }
+    try {
+        fs.unlinkSync(notesPath);
+    } catch {
+        // Best effort; it lives in the temp dir.
+    }
+}
+
+async function main(): Promise<void> {
+    const opts = parseArgs();
 
     if (!fs.existsSync("packages/mcu-debug/package.json")) {
         error("packages/mcu-debug/package.json not found.\nYou must run this script from the root of the repository.");
     }
 
-    let notesPath = null;
-    let notesAreTemporary = false;
     if (opts.notesPath) {
-        notesPath = path.resolve(opts.notesPath);
+        const notesPath = path.resolve(opts.notesPath);
         if (!fs.existsSync(notesPath)) {
             error(`Release notes file not found: ${notesPath}`);
         }
         if (!fs.readFileSync(notesPath, "utf8").trim()) {
             error(`Release notes file is empty: ${notesPath}`);
         }
+        opts.notesPath = notesPath;
+    }
+
+    // Ask for the tokens before the long build, so they can be pasted once and the release
+    // left to run unattended. A dry run never needs them.
+    if (isDryRun) {
+        console.log("*** DRY RUN — no command with side effects will be executed ***");
+    } else if (opts.doPublish) {
+        const vscePrompt = "VS Code Marketplace PAT";
+        const vsxPrompt = "Open VSX PAT";
+        if (opts.vsxAlso) {
+            [vscePat, ovsxPat] = await promptSecrets(vscePrompt, vsxPrompt);
+        } else {
+            [vscePat] = await promptSecrets(vscePrompt);
+        }
     }
 
     // A dry run is a rehearsal, so preconditions that the user is expected to satisfy later
     // (clean tree, pushed branch, unused tag) are reported but do not stop the preview. In a
     // real run they are hard errors.
-    const precondition = (msg) => (isDryRun ? warn(`${msg} (would abort a real run)`) : error(msg));
+    const precondition = (msg: string): void => (isDryRun ? warn(`${msg} (would abort a real run)`) : error(msg));
 
     // Build first, then check the tree is clean. That order is deliberate: `npm run build`
     // runs version:sync (keeping mcu-debug and mcu-debug-agent in lockstep), so building before
@@ -334,7 +452,7 @@ function main() {
         try {
             execSync("npm run build", { stdio: "inherit" });
         } catch (e) {
-            error(`Build failed. Aborting release. ${e.message}`);
+            error(`Build failed. Aborting release. ${errorMessage(e)}`);
         }
     }
 
@@ -351,7 +469,7 @@ function main() {
             precondition(`Your local branch is not in sync with origin/${currentBranch}. Please push or pull first.`);
         }
     } catch (e) {
-        precondition(`Could not compare against origin/${currentBranch}: ${e.message}`);
+        precondition(`Could not compare against origin/${currentBranch}: ${errorMessage(e)}`);
     }
 
     // mcu-debug and mcu-debug-proxy are versioned independently. Each extension is checked
@@ -385,7 +503,7 @@ function main() {
     if (proxyState === "released-earlier") {
         const proxyCheck = checkProxyChanges({ proxyVersion, proxyTag });
         if (proxyCheck.baseRef && proxyCheck.changedFiles.length > 0) {
-            const fileList = proxyCheck.changedFiles.map((f) => `  - ${f}`).join("\n");
+            const fileList = proxyCheck.changedFiles.map((f: string) => `  - ${f}`).join("\n");
             const mode = proxyCheck.usedMetafile ? "esbuild metafile" : "source fallback";
             const msg =
                 `mcu-debug-proxy ${proxyVersion} was not bumped, but ${proxyCheck.changedFiles.length} shippable file(s) changed since ${proxyCheck.baseRef} (${mode}):\n` +
@@ -417,8 +535,8 @@ function main() {
     // fall back to `proxy-v<proxyVersion>` for a rare proxy-only release.
     const ghReleaseTag = mainPlan.shouldReleaseGh ? mainTag : proxyTag;
 
-    const mainChangelogPath = path.join(__dirname, "../packages/mcu-debug/CHANGELOG.md");
-    const proxyChangelogPath = path.join(__dirname, "../packages/mcu-debug-proxy/CHANGELOG.md");
+    const mainChangelogPath = path.join(repoRoot, "packages/mcu-debug/CHANGELOG.md");
+    const proxyChangelogPath = path.join(repoRoot, "packages/mcu-debug-proxy/CHANGELOG.md");
     const mainSection = mainPlan.changed ? extractChangelogSection(mainChangelogPath, mainVersion) : null;
     const proxySection = proxyPlan.changed ? extractChangelogSection(proxyChangelogPath, proxyVersion) : null;
     if (mainPlan.changed && !mainSection) {
@@ -430,9 +548,9 @@ function main() {
 
     const changelogRel = mainPlan.changed ? "packages/mcu-debug/CHANGELOG.md" : "packages/mcu-debug-proxy/CHANGELOG.md";
     const changelogUrl = `https://github.com/mcu-debug/mcu-debug/blob/${ghReleaseTag}/${changelogRel}`;
-    const bodyParts = [];
+    const bodyParts: string[] = [];
     const vsxAlso = opts.vsxAlso ? " and OpenVSX" : "";
-    const links = [];
+    const links: string[] = [];
     if (mainPlan.changed) {
         links.push("- https://marketplace.visualstudio.com/items?itemName=mcu-debug.mcu-debug");
         links.push("- https://open-vsx.org/extension/mcu-debug/mcu-debug");
@@ -450,25 +568,25 @@ function main() {
     } else if (proxySection && mainSection) {
         bodyParts.push(`### MCU-Debug Proxy Server (${proxyVersion})\n\n${proxySection}`);
     }
-    if (notesPath) {
-        bodyParts.push(fs.readFileSync(notesPath, "utf8").trim());
+    if (opts.notesPath) {
+        bodyParts.push(fs.readFileSync(opts.notesPath, "utf8").trim());
     }
     bodyParts.push(`---\n\nSee the full [CHANGELOG.md](${changelogUrl}) for this release.`);
     const body = bodyParts.filter(Boolean).join("\n\n");
 
-    notesPath = path.join(os.tmpdir(), `mcu-debug-release-notes-${ghReleaseTag}.md`);
-    fs.writeFileSync(notesPath, body + "\n");
-    notesAreTemporary = true;
+    // The release body always goes through a temp file, whether or not a notes file was given.
+    const bodyPath = path.join(os.tmpdir(), `mcu-debug-release-notes-${ghReleaseTag}.md`);
+    fs.writeFileSync(bodyPath, body + "\n");
     console.log(`\nGitHub release body for ${ghReleaseTag}:\n---\n${body}\n---`);
 
-    for (const t of [mainPlan.shouldPushTag ? mainTag : null, proxyPlan.shouldPushTag ? proxyTag : null].filter(Boolean)) {
-        if (capture(`git branch --list ${t}`) !== "") {
+    for (const t of [mainPlan.shouldPushTag ? mainTag : null, proxyPlan.shouldPushTag ? proxyTag : null]) {
+        if (t && capture(`git branch --list ${t}`) !== "") {
             warn(`A local branch is also named ${t}. Consider renaming it, e.g. git branch -m ${t} ${t}-prep`);
         }
     }
 
-    const publishTargets = [];
-    const distDir = path.join(__dirname, "../dist");
+    const publishTargets: PublishTarget[] = [];
+    const distDir = path.join(repoRoot, "dist");
     const mainVsix = path.join(distDir, `mcu-debug-${mainVersion}.vsix`);
     const proxyVsix = path.join(distDir, `mcu-debug-proxy-${proxyVersion}.vsix`);
     // Proxy first whenever both are publishing. See ordering rules in header comment.
@@ -479,7 +597,7 @@ function main() {
         publishTargets.push({ name: "mcu-debug", version: mainVersion, vsix: mainVsix, preRelease: mainPreRelease });
     }
 
-    const ghAssets = [];
+    const ghAssets: string[] = [];
     if (mainPlan.shouldReleaseGh) {
         ghAssets.push(mainVsix);
     }
@@ -488,15 +606,13 @@ function main() {
     }
 
     // Token preflight happens before anything is published, so a missing PAT fails early
-    // rather than after the proxy is already live and the main extension is not.
-    let vscePat = "";
-    let ovsxPat = "";
+    // rather than after the proxy is already live and the main extension is not. The prompt
+    // rejects empty input, so in a real run this only trips in a dry run (which never prompts).
     if (opts.doPublish && publishTargets.length > 0) {
-        vscePat = process.env.VSCE_MD || "";
         if (!vscePat) {
-            const msg = "Environment variable VSCE_MD not set. It must contain the VS Code Marketplace PAT.";
+            const msg = "No VS Code Marketplace PAT was entered.";
             if (isDryRun) {
-                warn(`${msg} (publish would fail here)`);
+                warn(`${msg} (a real run prompts for it)`);
             } else {
                 error(msg);
             }
@@ -505,15 +621,12 @@ function main() {
         if (opts.vsxAlso && !anyOvsxTarget) {
             log("Note: skipping Open VSX — every target is a pre-release and Open VSX has no pre-release channel.");
         }
-        if (anyOvsxTarget) {
-            ovsxPat = process.env.OPEN_VSX_PAT || "";
-            if (!ovsxPat) {
-                const msg = "Environment variable OPEN_VSX_PAT not set, required by --vsx-also.";
-                if (isDryRun) {
-                    warn(`${msg} (publish would fail here)`);
-                } else {
-                    error(msg);
-                }
+        if (anyOvsxTarget && !ovsxPat) {
+            const msg = "No Open VSX PAT was entered, required by --vsx-also / --vsx-force.";
+            if (isDryRun) {
+                warn(`${msg} (a real run prompts for it)`);
+            } else {
+                error(msg);
             }
         }
     }
@@ -565,13 +678,7 @@ function main() {
 
     if (!anyGhRelease) {
         log(`[SUCCESS] Published ${publishTargets.map((t) => `${t.name}@${t.version}`).join(", ")}. Tag(s) and GitHub release were already in place.`);
-        if (notesAreTemporary && !isDryRun) {
-            try {
-                fs.unlinkSync(notesPath);
-            } catch (e) {
-                // Best effort; it lives in the temp dir.
-            }
-        }
+        removeTempNotes(bodyPath);
         return;
     }
 
@@ -597,21 +704,15 @@ function main() {
     try {
         execSync("which gh", { stdio: "ignore" });
         hasGh = true;
-    } catch (e) {
+    } catch {
         // gh not found
     }
 
     if (hasGh) {
         log(`Creating GitHub Release ${ghReleaseTag} using gh CLI...`);
-        const ghArgs = ["gh", "release", "create", ghReleaseTag, ...ghAssets, "--title", ghReleaseTag, "--notes-file", notesPath];
+        const ghArgs = ["gh", "release", "create", ghReleaseTag, ...ghAssets, "--title", ghReleaseTag, "--notes-file", bodyPath];
         runCmd(ghArgs);
-        if (notesAreTemporary && !isDryRun) {
-            try {
-                fs.unlinkSync(notesPath);
-            } catch (e) {
-                // Best effort; it lives in the temp dir.
-            }
-        }
+        removeTempNotes(bodyPath);
         log(`[SUCCESS] Release ${ghReleaseTag} complete.`);
     } else {
         console.log("\n======================================================================");
@@ -624,16 +725,13 @@ function main() {
         console.log(`  https://github.com/mcu-debug/mcu-debug/releases/new?tag=${ghReleaseTag}`);
         console.log("And upload the following files from your local ./dist directory:");
         for (const asset of ghAssets) {
-            console.log(`  - ${path.relative(path.join(__dirname, ".."), asset)}`);
+            console.log(`  - ${path.relative(repoRoot, asset)}`);
         }
         console.log("======================================================================");
     }
 }
 
-if (require.main === module) {
-    main();
+// Importing this module (e.g. to exercise the exported helpers) must never start a release.
+if (import.meta.main) {
+    main().catch((e: unknown) => error(errorMessage(e)));
 }
-
-// Exported so release helpers can be exercised on their own. Requiring this file must
-// never start a release, hence the guard above.
-module.exports = { extractChangelogSection, parseHeadingRange, compareVersions, planExtensionActions };

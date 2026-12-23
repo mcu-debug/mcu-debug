@@ -192,14 +192,14 @@ All commands remain registered by `mcu-debug-proxy` on the UI Extension Host:
 - `scripts/sync-versions.js`
 - `scripts/sync-helper-binaries.sh` (or remove mirror step to `packages/mcu-debug-proxy/bin`)
 - `scripts/package-extensions.sh`
-- `scripts/prepare-release.js`
+- `scripts/prepare-release.mts`
 
 **Steps:**
 1. Remove `packages/mcu-debug-proxy/package.json` from `TARGETS` in `scripts/sync-versions.js` (leaving `packages/mcu-debug/package.json` and `packages/mcu-debug-agent/Cargo.toml` synced).
 2. Stop mirroring `packages/mcu-debug/bin` into `packages/mcu-debug-proxy/bin` in `scripts/sync-helper-binaries.sh` / `scripts/build-binaries.sh` / `scripts/package-extensions.sh`.
 3. Update `scripts/package-extensions.sh`:
    - Derive each extension's `--pre-release` flag from its **own** `package.json` version (not `mcu-debug`'s for both).
-4. Update `scripts/prepare-release.js`:
+4. Update `scripts/prepare-release.mts`:
    - Remove the `version !== proxyVersion` hard error; read `mainVersion` and `proxyVersion` independently (each with its own `isPreRelease(...)`).
    - Determine per-extension whether each actually changed version since the previous release — **do not rely solely on a single `v<version>` tag** anymore:
      - Track `mcu-debug` releases with `v<mainVersion>` (as today) and `mcu-debug-proxy` releases with `proxy-v<proxyVersion>` (and/or compare each `package.json`'s `version` against the previous release tag).
@@ -242,7 +242,7 @@ Audit and update **both internal and external** documentation so nothing still d
 - [x] **VSIX inspection:** Confirmed pure-TS `mcu-debug-proxy` VSIX is **58 KB** (9 files, zero `bin/` entries) and `mcu-debug` VSIX (12 MB) contains all 5 targets (`win32-x64`, `linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`).
 - [x] **Real-binary upload smoke test:** Gzipped `darwin-arm64` release binary (4.28 MiB -> 2.02 MiB, 5 chunks) uploaded through `AgentCache`, verified SHA-256, `chmod +x`, executed `--version` and `proxy --status` cleanly.
 - [x] **Local (non-remote) launch:** Verified `mcu-debug-proxy` is untouched and local debugging works unchanged.
-- [x] **Release dry-run:** `node scripts/prepare-release.js --publish --vsx-also --dryrun` and `planExtensionActions` assertions verified proxy-first ordering, `--skip-duplicate` on `vsce`/`ovsx`, and independent `v<main>` / `proxy-v<proxy>` tags.
+- [x] **Release dry-run:** `node scripts/prepare-release.mts --publish --vsx-also --dryrun` and `planExtensionActions` assertions verified proxy-first ordering, `--skip-duplicate` on `vsce`/`ovsx`, and independent `v<main>` / `proxy-v<proxy>` tags.
 - [x] **Docs build:** `npm run build --prefix apps/docs` succeeded with no new broken links or anchors.
 - [x] **Remote launch (Dev Container on macOS, WSL mirrored & NAT on Windows):**
   - First launch with empty `~/.mcu-debug/bin/agents/`: binary transfers once (384 ms Linux->macOS arm64, 688 ms WSL->Windows x64, with per-chunk progress notification), verifies SHA-256, launches Probe Agent, debugs cleanly.
