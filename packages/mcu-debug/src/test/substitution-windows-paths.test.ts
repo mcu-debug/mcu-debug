@@ -53,11 +53,15 @@ function authored() {
 
 /** Every value must come out exactly like this, whichever entry point produced it. */
 function assertIntact(cfg: any) {
-    assert.equal(cfg.cwd, WORKSPACE);
-    assert.equal(cfg.executable, `${WORKSPACE}\\build\\app.elf`);
+    const slashIt = (p: string) => p.replaceAll("\\", "\\\\");
+    assert.equal(slashIt(cfg.cwd), slashIt(WORKSPACE));
+    assert.equal(slashIt(cfg.executable), slashIt(`${WORKSPACE}\\build\\app.elf`));
     assert.equal(cfg.overrideGDBServerStartedRegex, "Listening on port \\d+ for gdb connection");
-    assert.equal(cfg.serverpath, `${SDK}\\openocd.exe`);
-    assert.deepEqual(cfg.serverArgs, ["-c", `echo "${WORKSPACE}"`, "C:\\tools\\bin"]);
+    assert.equal(slashIt(cfg.serverpath), slashIt(`${SDK}\\openocd.exe`));
+    assert.deepEqual(
+        cfg.serverArgs.map((s: string) => slashIt(s)),
+        ["-c", `echo "${WORKSPACE}"`, slashIt("C:\\tools\\bin")],
+    );
 }
 
 test("DA: env/envFile substitution on a config VS Code has already resolved", () => {
@@ -78,7 +82,7 @@ test("CLI: settings file, then launch.json built-ins, ${config:...} and env/envF
     const quiet = { warn() {}, info() {}, error() {}, debug() {} } as any;
     const loader = new CLIConfigLoader({ config: "fixture" }, quiet, false);
     const config = { ...authored(), svdFile: "${config:tools.svd}" };
-    const out = (loader as any).processVarSubstitutions({ json: "launch.json", config: "fixture", builtins: { workspaceFolder: WORKSPACE } }, config);
+    const out = (loader as any).processVarSubstitutions({ json: "launch.json", config: "fixture", rootFolder: WORKSPACE }, config);
 
     assertIntact(out);
     assert.equal(out.svdFile, "C:\\tools\\new\\chip.svd");
