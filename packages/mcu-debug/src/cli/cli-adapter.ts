@@ -17,7 +17,7 @@ import * as path from "path";
 import * as fs from "fs";
 import * as os from "os";
 import { SerialParams } from "@mcu-debug/shared/serial-helper/SerialParams";
-import { HostConfig, ChainedConfig, ConfigurationArguments, processVarSubstitution, getAnyFreePort, mapConfigStrings, isScalar } from "../adapter/servers/common";
+import { HostConfig, ChainedConfig, ConfigurationArguments, processVarSubstitution, getAnyFreePort, mapConfigStrings, isScalar, resolveVarMap } from "../adapter/servers/common";
 import { SymbolInformation } from "../adapter/symbols";
 import { AdapterSettings, IDebugSession, IHostAdapter, IOutputChannel, ISerialPortView, ISWORTTView } from "../common/host-adapter";
 import { logger } from "../common/logger";
@@ -272,15 +272,17 @@ export class CliAdapter implements IHostAdapter {
                 // settings -- in the parsed values, not the file's text, where the escape rules mangled JSON's
                 // own escapes (a Windows path `C:\\tools` came back with a tab in it).
                 const allSettings = { ...this.adapterSettings.settingsDict, ...newSettings }; // Use both new and old settings for variable substitution
+                const resolvedSettings = resolveVarMap(allSettings, "config:", undefined);
                 newSettings = mapConfigStrings(newSettings, (str) =>
                     processVarSubstitution(
                         str,
-                        allSettings,
+                        resolvedSettings,
                         "config:",
                         (msg) => {
                             logger.warn(`In config: variable substitution for ${file}: ${msg}`);
                         },
                         "none",
+                        true,
                     ),
                 );
                 // Merge the old and processed new settings

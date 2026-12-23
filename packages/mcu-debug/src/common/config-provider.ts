@@ -19,7 +19,7 @@ import {
     resolveVarMap,
     getBuiltinsDict,
 } from "../adapter/servers/common";
-import { IHostAdapter } from "./host-adapter";
+import { getHostAdapter, IHostAdapter } from "./host-adapter";
 import { logger } from "./logger";
 
 // ConfigOptions extends ConfigurationArguments with a string index signature so that
@@ -44,12 +44,11 @@ const OPENOCD_VALID_RTOS: string[] = [
     "Zephyr",
 ];
 const JLINK_VALID_RTOS: string[] = ["Azure", "ChibiOS", "embOS", "FreeRTOS", "NuttX", "Zephyr"];
-
 export class McuDebugConfigurationProviderBase {
-    constructor(
-        protected readonly hostAdapter: IHostAdapter,
-        private isCli: boolean = false,
-    ) {}
+    protected readonly hostAdapter: IHostAdapter;
+    constructor(private isCli: boolean = false) {
+        this.hostAdapter = getHostAdapter();
+    }
 
     public provideDebugConfigurations(): { [key: string]: any }[] {
         return [
@@ -721,61 +720,11 @@ export class McuDebugConfigurationProviderBase {
                 break;
         }
 
-        const envVars: { [key: string]: string } = {};
-        for (const [k, v] of Object.entries(process.env)) {
-            if (typeof v === "string") {
-                envVars[k] = v;
-            }
-        }
-        if (config.env && typeof config.env === "object") {
-            for (const [k, v] of Object.entries(config.env)) {
-                if (typeof v === "string") {
-                    envVars[k] = v;
-                }
-            }
-        }
-
-        const builtins = folderPath ? getBuiltinsDict(folderPath) : {};
-        // Pre-resolve each variable map once outside `mapConfigStrings` so we don't re-scan every
-        // entry in `process.env` / `adapterSettings` for every string in the launch configuration.
-        const resolvedLocalSettings = resolveVarMap(this.hostAdapter.adapterSettings.settingsDict, "mcuconfig:");
-        const resolvedEnvVars = resolveVarMap(envVars, "env:");
-        const resolvedBuiltins = resolveVarMap(builtins, "");
-        config = mapConfigStrings(config, (str) => this.expandSettingValue(resolvedBuiltins, resolvedEnvVars, resolvedLocalSettings, str));
-        return config;
-    }
-
-    // VS Code's variable substitution already ran between resolveDebugConfiguration and
-    // resolveDebugConfigurationWithSubstitutedVariables, so expand ${mcuconfig:...}, ${config:...},
-    // ${env:...}, and built-in variables across the config until a fixed point (capped against cycles).
-    private expandSettingValue(builtins: { [key: string]: string }, envVars: { [key: string]: string }, localSettings: { [key: string]: string }, val: string): string {
-        if (typeof val !== "string" || !val.includes("${")) {
-            return val;
-        }
-        const MAX_PASSES = 10;
-        let out = val;
-        for (let pass = 0; pass < MAX_PASSES; pass++) {
-            const before = out;
-            if (out.includes("${mcuconfig:")) {
-                out = processVarSubstitution(out, localSettings, "mcuconfig:", undefined, "none", true);
-            }
-            if (out.includes("${config:")) {
-                out = out.replace(/\$\{config:([^}]+)\}/g, (match, key: string) => {
-                    const resolved = this.hostAdapter.getSetting("", key);
-                    return typeof resolved === "string" ? resolved : match;
-                });
-            }
-            if (out.includes("${env:")) {
-                out = processVarSubstitution(out, envVars, "env:", undefined, "none", true);
-            }
-            if (out.includes("${")) {
-                out = processVarSubstitution(out, builtins, "", undefined, "none", true);
-            }
-            if (out === before || !out.includes("${")) {
-                break;
-            }
-        }
-        return out;
+        // VS Code's variable substitution already ran between resolveDebugConfiguration and
+        // resolveDebugConfigurationWithSubstitutedVariables, so expand ${mcuconfig:...}, ${config:...},
+        // ${env:...}, and built-in variables across the config until a fixed point (capped against cycles).
+        // The builtings, envVars and localSettings should already resolved with resolveVarMap()
+        return expandConfigStrings(folderPath, config);
     }
 
     private verifyQEMUConfiguration(config: ConfigOptions): string {
@@ -1025,4 +974,62 @@ export class McuDebugConfigurationProviderBase {
 
         return "";
     }
+}
+
+export function expandConfigStrings(folderPath: string | undefined, config: ConfigOptions) {
+    const adapter = getHostAdapter();
+    const envVars: { [key: string]: string } = {};
+    for (const [k, v] of Object.entries(process.env)) {
+        if (typeof v === "string") {
+            envVars[k] = v;
+        }
+    }
+    if (config.env && typeof config.env === "object") {
+        for (const [k, v] of Object.entries(config.env)) {
+            if (typeof v === "string") {
+                envVars[k] = v;
+            }
+        }
+    }
+
+    const builtins = getBuiltinsDict(folderPath);
+    builtins.executable = config.executable ?? "";
+    // Pre-resolve each variable map once outside `mapConfigStrings` so we don't re-scan every
+    // entry in `process.env` / `adapterSettings` for every string in the launch configuration.
+    const resolvedLocalSettings = resolveVarMap(adapter.adapterSettings.settingsDict, "mcuconfig:");
+    const resolvedEnvVars = resolveVarMap(envVars, "env:");
+    const resolvedBuiltins = resolveVarMap(builtins, "");
+    config = mapConfigStrings(config, (str) => expandSettingValue(resolvedBuiltins, resolvedEnvVars, resolvedLocalSettings, str));
+    return config;
+}
+
+function expandSettingValue(builtins: { [key: string]: string }, envVars: { [key: string]: string }, settings: { [key: string]: string }, val: string): string {
+    if (typeof val !== "string" || !val.includes("${")) {
+        return val;
+    }
+    const adapter = getHostAdapter();
+    const MAX_PASSES = 10;
+    let out = val;
+    for (let pass = 0; pass < MAX_PASSES; pass++) {
+        const before = out;
+        if (out.includes("${mcuconfig:")) {
+            out = processVarSubstitution(out, settings, "mcuconfig:", undefined, "none", true);
+        }
+        if (out.includes("${config:")) {
+            out = out.replace(/\$\{config:([^}]+)\}/g, (match, key: string) => {
+                const resolved = adapter.getSetting("", key);
+                return typeof resolved === "string" ? resolved : match;
+            });
+        }
+        if (out.includes("${env:")) {
+            out = processVarSubstitution(out, envVars, "env:", undefined, "none", true);
+        }
+        if (out.includes("${")) {
+            out = processVarSubstitution(out, builtins, "", undefined, "none", true);
+        }
+        if (out === before || !out.includes("${")) {
+            break;
+        }
+    }
+    return out;
 }

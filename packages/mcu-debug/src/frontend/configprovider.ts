@@ -14,14 +14,13 @@ const RUN_ON_REMOTE_SUPPRESS_THRESHOLD = 3;
 
 export class McuDebugConfigurationProvider implements vscode.DebugConfigurationProvider {
     private readonly base: McuDebugConfigurationProviderBase;
-
     private readonly ourVersion: string;
 
     constructor(
         private readonly context: vscode.ExtensionContext,
         private readonly serialPortManager: SerialPortManager,
     ) {
-        this.base = new McuDebugConfigurationProviderBase(new VscodeAdapter(context));
+        this.base = new McuDebugConfigurationProviderBase();
         this.ourVersion = context.extension.packageJSON.version as string;
     }
 

@@ -202,7 +202,7 @@ export class AICockpit extends ManagedTab {
             json: "", // We are passing a parsed config already, so this a no-op
             config: config.name,
             configParsed: config,
-            builtins: getBuiltinsDict(root.uri.fsPath),
+            rootFolder: root.uri.fsPath,
         };
         const configLoader = new CLIConfigLoader(configLoaderArgs, this.logger!, true);
         try {

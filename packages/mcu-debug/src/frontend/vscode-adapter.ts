@@ -4,7 +4,7 @@ import * as fs from "fs";
 import type { ProxyLaunchResults } from "@mcu-debug/shared";
 import { ensureRemoteAgentProvisioned, getLastProxyHostEnv, handleDaemonCompatibility } from "./activate-proxy";
 import { PROXY_START_CMD } from "./proxy-ext-policy";
-import { HostConfig, ChainedConfig, isScalar, processVarSubstitution, mapConfigStrings } from "../adapter/servers/common";
+import { HostConfig, ChainedConfig, isScalar, processVarSubstitution, mapConfigStrings, resolveVarMap } from "../adapter/servers/common";
 import { IHostAdapter, ISWORTTView, IOutputChannel, ISerialPortView, IDebugSession, AdapterSettings } from "../common/host-adapter";
 import { handleHostConfig } from "../common/proxy";
 import { GraphConfiguration } from "../common/swo/common";
@@ -40,14 +40,15 @@ export class VscodeAdapter implements IHostAdapter {
             this.collectSettingsFlat(cfg, section);
         }
         let settings = this.adapterSettings.settingsDict;
-        settings = mapConfigStrings(settings, (str) => processVarSubstitution(str, settings, "config:", (_m) => {}, "none"));
+        const resolvedSettings = resolveVarMap(settings, "config:", undefined);
+        settings = mapConfigStrings(settings, (str) => processVarSubstitution(str, resolvedSettings, "config:", undefined, "none"));
         const envVars: { [key: string]: string } = {};
         for (const key in process.env) {
             if (process.env.hasOwnProperty(key)) {
                 envVars[key] = process.env[key]!;
             }
         }
-        settings = mapConfigStrings(settings, (str) => processVarSubstitution(str, envVars, "env:", (_m) => {}, "none"));
+        settings = mapConfigStrings(settings, (str) => processVarSubstitution(str, envVars, "env:", undefined, "none", true));
         this.adapterSettings.settingsDict = settings;
     }
 

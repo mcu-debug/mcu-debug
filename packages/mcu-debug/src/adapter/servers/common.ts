@@ -1735,18 +1735,23 @@ export function resolveVarMap(vars: { [key: string]: string }, prefix: string, e
         let cyclic = false;
         // A fresh RegExp per call: one shared global regex carries `lastIndex` across the nested
         // `replace` this recursion performs, and would skip matches in the outer value.
-        const out = raw.replace(new RegExp(pattern, "g"), (match, ref: string) => {
-            if (vars[ref] === undefined) {
-                errFn?.(`Variable "\${${prefix}${ref}}" not found"`, ref);
-                return match;
-            }
-            const value = expand(ref);
-            if (value === CYCLIC) {
-                cyclic = true;
-                return match;
-            }
-            return value;
-        });
+        let out = raw;
+        if (typeof raw === "string") {
+            // A defenive check. We know the dict should have only string values, but just in case
+            // make sure. Normal props can be things other than strings if the caller did not take care of it
+            out = raw.replace(new RegExp(pattern, "g"), (match, ref: string) => {
+                if (vars[ref] === undefined) {
+                    errFn?.(`Variable "\${${prefix}${ref}}" not found"`, ref);
+                    return match;
+                }
+                const value = expand(ref);
+                if (value === CYCLIC) {
+                    cyclic = true;
+                    return match;
+                }
+                return value;
+            });
+        }
         inProgress.delete(name);
         if (cyclic) {
             // Not memoised: this name is only cyclic *as reached from here*. Recording it would
@@ -1917,8 +1922,7 @@ export function processEnvForConfig(args: ConfigurationArguments, errFn?: (msg: 
     if (args.env) {
         for (const key in args.env) {
             if (Object.prototype.hasOwnProperty.call(args.env, key)) {
-                // A decoded string from launch.json: backslashes are literal (`C:\\tools`, not a tab).
-                env[key] = processVarSubstitution(args.env[key], envMap, "env:", errFn, "none");
+                env[key] = args.env[key];
             }
         }
     }
@@ -1936,6 +1940,17 @@ export function processEnvForConfig(args: ConfigurationArguments, errFn?: (msg: 
             errFn?.(`Could not load environment variables from file: ${e.message}`);
         }
     }
+
+    // Technically, process env vars should not be resolved and taken verbatim but
+    // we are gonna resolve all of them anywyay to provide a consistent experience for users
+    const resolvedEnv = resolveVarMap(env, "env:", errFn);
+    for (const key in env) {
+        if (Object.prototype.hasOwnProperty.call(env, key)) {
+            // A decoded string from launch.json: backslashes are literal (`C:\\tools`, not a tab).
+            env[key] = processVarSubstitution(env[key], resolvedEnv, "env:", errFn, "none", true);
+        }
+    }
+
     args.env = env;
     return env;
 }
@@ -1947,7 +1962,7 @@ export function substituteProcessEnvVars(config: any, errFn?: (msg: string) => v
             env[key] = value;
         }
     });
-    config = mapConfigStrings(config, (str) => processVarSubstitution(str, env, "env:", errFn, "none"));
+    config = mapConfigStrings(config, (str) => processVarSubstitution(str, env, "env:", errFn, "none", true));
     return config;
 }
 
