@@ -1904,14 +1904,32 @@ function parseEnvFileLine(raw: string): { key: string; value: string } | null {
     return { key, value };
 }
 
-export function processEnvForConfig(args: ConfigurationArguments, errFn?: (msg: string) => void): { [key: string]: string } {
+// Combines and flattens environment variables from process.env, config.env, and config.envFile into a single map.
+// It DOES not perform variable substitution on the config; it simply combines them into a single map.
+export function processEnvForConfig(config: ConfigurationArguments, errFn?: (msg: string) => void): { [key: string]: string } {
+    const env = combineEnvMaps(config, errFn);
+    // Technically, process env vars should not be resolved and taken verbatim but
+    // we are gonna resolve all of them anywyay to provide a consistent experience for users
+    const resolvedEnv = resolveVarMap(env, "env:", errFn);
+    for (const key in env) {
+        if (Object.prototype.hasOwnProperty.call(env, key)) {
+            // A decoded string from launch.json: backslashes are literal (`C:\\tools`, not a tab).
+            env[key] = processVarSubstitution(env[key], resolvedEnv, "env:", errFn, "none", true);
+        }
+    }
+
+    (config as any)._env = env;
+    return env;
+}
+
+function combineEnvMaps(config: ConfigurationArguments, errFn?: (msg: string) => void): { [key: string]: string } {
     const env: { [key: string]: string } = {};
     const envMap: { [key: string]: string } = {};
     const plat = process.platform === "win32" ? "windows" : process.platform === "darwin" ? "osx" : process.platform;
     envMap["platform"] = plat;
     env["platform"] = plat;
 
-    for (const key in process.env) {
+    for (const key in process.env ?? {}) {
         if (Object.prototype.hasOwnProperty.call(process.env, key)) {
             const value = process.env[key];
             if (typeof value === "string") {
@@ -1919,16 +1937,16 @@ export function processEnvForConfig(args: ConfigurationArguments, errFn?: (msg: 
             }
         }
     }
-    if (args.env) {
-        for (const key in args.env) {
-            if (Object.prototype.hasOwnProperty.call(args.env, key)) {
-                env[key] = args.env[key];
+    if (typeof config.env === "object" && config.env !== null) {
+        for (const key in config.env) {
+            if (Object.prototype.hasOwnProperty.call(config.env, key)) {
+                env[key] = config.env[key];
             }
         }
     }
-    if (args.envFile) {
+    if (typeof config.envFile === "string") {
         try {
-            const contents = fs.readFileSync(args.envFile, "utf-8");
+            const contents = fs.readFileSync(config.envFile, "utf-8");
             for (const raw of contents.split(/\r?\n/)) {
                 const parsed = parseEnvFileLine(raw);
                 if (parsed) {
@@ -1940,51 +1958,22 @@ export function processEnvForConfig(args: ConfigurationArguments, errFn?: (msg: 
             errFn?.(`Could not load environment variables from file: ${e.message}`);
         }
     }
-
-    // Technically, process env vars should not be resolved and taken verbatim but
-    // we are gonna resolve all of them anywyay to provide a consistent experience for users
-    const resolvedEnv = resolveVarMap(env, "env:", errFn);
-    for (const key in env) {
-        if (Object.prototype.hasOwnProperty.call(env, key)) {
-            // A decoded string from launch.json: backslashes are literal (`C:\\tools`, not a tab).
-            env[key] = processVarSubstitution(env[key], resolvedEnv, "env:", errFn, "none", true);
-        }
-    }
-
-    args.env = env;
     return env;
 }
 
-export function substituteProcessEnvVars(config: any, errFn?: (msg: string) => void): any {
-    const env: { [key: string]: string } = {}; // Initialize an empty environment map
-    Object.entries(process.env).forEach(([key, value]) => {
-        if (value !== undefined) {
-            env[key] = value;
-        }
-    });
-    config = mapConfigStrings(config, (str) => processVarSubstitution(str, env, "env:", errFn, "none", true));
-    return config;
-}
-
-export function substituteEnvVarsInConfig(args: any, errFn?: (msg: string) => void): any {
+export function substituteEnvVarsInConfig(args: ConfigurationArguments | any, errFn?: (msg: string) => void): any {
     if (!args || typeof args !== "object") {
         return args;
     }
     if (!args.env && !args.envFile) {
         return args;
     }
-    const savedEnvFile = args.envFile; // getEnvFromConfig clears envFile; restore it after the round-trip for debugging/DA visibility
-    processEnvForConfig(args, errFn); // resolves args.env (merging envFile entries) and clears args.envFile
-
-    const env = args.env || {};
+    const env = processEnvForConfig(args, errFn); // resolves args.env (merging envFile entries) and clears args.envFile
     const resolvedEnv = resolveVarMap(env, "env:", errFn);
     // In each string value, not in the config's JSON text (envFile is absent here, so it is not
     // touched). The text version applied escape rules to JSON's own escapes: any backslash anywhere in
     // the config -- a regex `\\d+`, a Windows path -- made the result unparsable, and the launch failed.
     const substitutedArgs = mapConfigStrings(args, (str) => processVarSubstitution(str, resolvedEnv, "env:", errFn, "none", true));
-    if (savedEnvFile !== undefined) {
-        substitutedArgs.envFile = savedEnvFile;
-    }
     return substitutedArgs;
 }
 

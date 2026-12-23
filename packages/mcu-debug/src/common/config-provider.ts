@@ -18,6 +18,7 @@ import {
     processVarSubstitution,
     resolveVarMap,
     getBuiltinsDict,
+    processEnvForConfig,
 } from "../adapter/servers/common";
 import { getHostAdapter, IHostAdapter } from "./host-adapter";
 import { logger } from "./logger";
@@ -978,19 +979,7 @@ export class McuDebugConfigurationProviderBase {
 
 export function expandConfigStrings(folderPath: string | undefined, config: ConfigOptions) {
     const adapter = getHostAdapter();
-    const envVars: { [key: string]: string } = {};
-    for (const [k, v] of Object.entries(process.env)) {
-        if (typeof v === "string") {
-            envVars[k] = v;
-        }
-    }
-    if (config.env && typeof config.env === "object") {
-        for (const [k, v] of Object.entries(config.env)) {
-            if (typeof v === "string") {
-                envVars[k] = v;
-            }
-        }
-    }
+    const envVars = processEnvForConfig(config);
 
     const builtins = getBuiltinsDict(folderPath);
     builtins.executable = config.executable ?? "";

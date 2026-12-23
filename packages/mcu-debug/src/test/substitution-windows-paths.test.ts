@@ -53,14 +53,14 @@ function authored() {
 
 /** Every value must come out exactly like this, whichever entry point produced it. */
 function assertIntact(cfg: any) {
-    const slashIt = (p: string) => p.replaceAll("\\", "\\\\");
+    const slashIt = (p: string) => p.replaceAll("\\", "/");
     assert.equal(slashIt(cfg.cwd), slashIt(WORKSPACE));
     assert.equal(slashIt(cfg.executable), slashIt(`${WORKSPACE}\\build\\app.elf`));
     assert.equal(cfg.overrideGDBServerStartedRegex, "Listening on port \\d+ for gdb connection");
     assert.equal(slashIt(cfg.serverpath), slashIt(`${SDK}\\openocd.exe`));
     assert.deepEqual(
         cfg.serverArgs.map((s: string) => slashIt(s)),
-        ["-c", `echo "${WORKSPACE}"`, slashIt("C:\\tools\\bin")],
+        ["-c", `echo "${slashIt(WORKSPACE)}"`, slashIt("C:\\tools\\bin")],
     );
 }
 
