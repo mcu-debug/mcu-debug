@@ -564,6 +564,70 @@ fn render(payload: Option<&[u8]>) -> String {
     }
 }
 
+// ── CLI ──────────────────────────────────────────────────────────────────────
+
+/// `mcu-debug-agent rsp-probe` arguments.
+#[derive(Debug, clap::Parser)]
+pub struct RspProbeArgs {
+    /// Host the gdb-server is listening on.
+    #[arg(long, default_value = "127.0.0.1")]
+    pub host: String,
+
+    /// The gdb-server's gdb port (OpenOCD 3333, J-Link 2331, …).
+    #[arg(long, short)]
+    pub port: u16,
+
+    /// Address read during the tests. The default is the Cortex-M SCS/ROM base,
+    /// which is readable on any ARM target and has no read side effects — unlike
+    /// `DWT_PCSR`. Override for a non-ARM target.
+    #[arg(long, value_parser = parse_hex_arg, default_value = "0xE0000000")]
+    pub addr: u64,
+
+    /// Milliseconds to wait for any single reply. Raise for a slow target.
+    #[arg(long, default_value_t = 2500)]
+    pub timeout: u64,
+
+    /// Skip the tests that resume the target. Leaves the target untouched, at the
+    /// cost of the one question no other tool can answer.
+    #[arg(long)]
+    pub no_resume: bool,
+
+    /// Log every packet in both directions.
+    #[arg(long, short)]
+    pub verbose: bool,
+}
+
+fn parse_hex_arg(s: &str) -> Result<u64, String> {
+    let t = s.trim_start_matches("0x").trim_start_matches("0X");
+    u64::from_str_radix(t, 16).map_err(|e| format!("not a hex address: {e}"))
+}
+
+/// Entry point for the subcommand.
+pub fn run_cli(args: RspProbeArgs) -> Result<()> {
+    let opts = ProbeOptions {
+        host: args.host,
+        port: args.port,
+        addr: args.addr,
+        reply_timeout: Duration::from_millis(args.timeout),
+        verbose: args.verbose,
+        no_resume: args.no_resume,
+    };
+    if !opts.no_resume {
+        eprintln!(
+            "rsp-probe: this DOES resume and halt the target — it is the only way to test\n\
+             whether the server answers while running. Use --no-resume to skip those tests.\n"
+        );
+    }
+    let report = run(&opts)?;
+    print!("{}", report.render());
+    println!(
+        "Paste the results into docs-internal/gdb-rsp.md §7 (\"The matrix to fill in\").\n\
+         The row marked ** THE ONE THAT MATTERS ** decides this server's tier:\n\
+         YES => Full, no => HaltedOnly at best.\n"
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -779,68 +843,4 @@ mod tests {
         .unwrap_err();
         assert!(err.to_string().contains("qSupported"), "{err}");
     }
-}
-
-// ── CLI ──────────────────────────────────────────────────────────────────────
-
-/// `mcu-debug-agent rsp-probe` arguments.
-#[derive(Debug, clap::Parser)]
-pub struct RspProbeArgs {
-    /// Host the gdb-server is listening on.
-    #[arg(long, default_value = "127.0.0.1")]
-    pub host: String,
-
-    /// The gdb-server's gdb port (OpenOCD 3333, J-Link 2331, …).
-    #[arg(long, short)]
-    pub port: u16,
-
-    /// Address read during the tests. The default is the Cortex-M SCS/ROM base,
-    /// which is readable on any ARM target and has no read side effects — unlike
-    /// `DWT_PCSR`. Override for a non-ARM target.
-    #[arg(long, value_parser = parse_hex_arg, default_value = "0xE0000000")]
-    pub addr: u64,
-
-    /// Milliseconds to wait for any single reply. Raise for a slow target.
-    #[arg(long, default_value_t = 2500)]
-    pub timeout: u64,
-
-    /// Skip the tests that resume the target. Leaves the target untouched, at the
-    /// cost of the one question no other tool can answer.
-    #[arg(long)]
-    pub no_resume: bool,
-
-    /// Log every packet in both directions.
-    #[arg(long, short)]
-    pub verbose: bool,
-}
-
-fn parse_hex_arg(s: &str) -> Result<u64, String> {
-    let t = s.trim_start_matches("0x").trim_start_matches("0X");
-    u64::from_str_radix(t, 16).map_err(|e| format!("not a hex address: {e}"))
-}
-
-/// Entry point for the subcommand.
-pub fn run_cli(args: RspProbeArgs) -> Result<()> {
-    let opts = ProbeOptions {
-        host: args.host,
-        port: args.port,
-        addr: args.addr,
-        reply_timeout: Duration::from_millis(args.timeout),
-        verbose: args.verbose,
-        no_resume: args.no_resume,
-    };
-    if !opts.no_resume {
-        eprintln!(
-            "rsp-probe: this DOES resume and halt the target — it is the only way to test\n\
-             whether the server answers while running. Use --no-resume to skip those tests.\n"
-        );
-    }
-    let report = run(&opts)?;
-    print!("{}", report.render());
-    println!(
-        "Paste the results into docs-internal/gdb-rsp.md §7 (\"The matrix to fill in\").\n\
-         The row marked ** THE ONE THAT MATTERS ** decides this server's tier:\n\
-         YES => Full, no => HaltedOnly at best.\n"
-    );
-    Ok(())
 }

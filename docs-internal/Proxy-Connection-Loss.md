@@ -77,11 +77,10 @@ minutes. That only fires if there is something to send. A session paused at a br
 produces nothing, and that is precisely when a laptop gets closed.
 
 **Fix:** enable TCP keepalive on the agent's accepted client sockets. Neither `std::net::TcpStream`
-nor tokio's exposes keepalive (only `set_nodelay`), so this goes through `socket2` — which is
-**already in the build**, pulled in by tokio and maintained by the rust-lang org, so declaring it
-directly compiles nothing new. It also allows setting interval and retry count, not just the idle
-time Node is limited to. The only cost is its 0.x versioning: pin the same minor tokio uses, or
-two copies get compiled.
+nor tokio's exposes keepalive (only `set_nodelay`), so this goes through `socket2`, a small crate
+maintained by the rust-lang org. It is a new direct dependency: it used to arrive through tokio, but
+the unused tokio dependency was dropped (Dec 2026). It also allows setting interval and retry count,
+not just the idle time Node is limited to. The only cost is its 0.x versioning.
 
 The work is small; the testing is not. It needs a client that is *stranded* — `kill -STOP` the
 adapter, or drop its interface — not one that closes politely, because a polite close already

@@ -1,0 +1,16 @@
+# Pins the Rust toolchain for every cargo invocation in this repo: the laptop, CI, and release
+# builds all use the same rustc/clippy, so a lint failure in CI always reproduces locally.
+#
+# It lives at the repo root (not packages/mcu-debug-agent) because rustup finds this file from
+# the current directory, and the npm scripts run cargo from the root via --manifest-path.
+#
+# Bump deliberately: the weekly `rust-latest` CI job runs clippy on the newest stable and goes
+# yellow when a new lint fires. Fix (or allow) it, then bump this one line.
+#
+# Cross-compile targets are intentionally not listed: CI would download them on every run without
+# using them. scripts/build-binaries.sh adds missing targets on demand, and
+# scripts/setup-cross-compile.sh installs them all (needed for lint:rust:win / lint:rust:linux).
+[toolchain]
+channel = "1.101.0"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

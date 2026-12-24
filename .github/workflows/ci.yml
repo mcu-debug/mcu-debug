@@ -6,15 +6,18 @@ on:
     branches:
       - main
   schedule:
-    # Weekly (Mon 06:00 UTC), for the Rust job's `cargo audit` only. Unlike clippy, it can start
-    # failing without any code change -- a newly published advisory against a dependency we
-    # already ship. PR/push runs catch everything else, so the TS job skips scheduled runs.
+    # Weekly (Mon 06:00 UTC), for checks that can start failing without any code change:
+    #  - the Rust job's `cargo audit` -- a newly published advisory against a dependency we ship;
+    #  - the `rust-latest` job -- clippy on the newest stable, an early warning of new lints
+    #    before the pinned toolchain in rust-toolchain.toml is bumped.
+    # PR/push runs catch everything else, so the TS job skips scheduled runs.
     - cron: "0 6 * * 1"
   workflow_dispatch:
 
-# Every step in both jobs is an npm script a developer can run locally -- nothing CI-only, so a
-# failure here is always reproducible on a laptop. The jobs run in parallel so the slower Rust
-# job never holds up TS results.
+# Every step in every job is an npm script a developer can run locally -- nothing CI-only, so a
+# failure here is always reproducible on a laptop. The `rust` job gets the same toolchain the
+# laptop does, from rust-toolchain.toml; `rust-latest` reproduces with RUSTUP_TOOLCHAIN=stable.
+# The jobs run in parallel so the slower Rust job never holds up TS results.
 jobs:
   rust:
     runs-on: ubuntu-latest
@@ -31,10 +34,10 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
+      # Installs exactly what rust-toolchain.toml pins (channel + clippy/rustfmt), so CI lints with
+      # the same clippy as the laptop. Explicit, because rustup's implicit auto-install is deprecated.
+      - name: Setup Rust (pinned by rust-toolchain.toml)
+        run: rustup toolchain install && rustc --version && cargo clippy --version
 
       # Prebuilt binary — no compile step, keeps CI fast (a `cargo install
       # cargo-audit` would rebuild it every run).
@@ -56,6 +59,27 @@ jobs:
 
       - name: Audit
         run: npm run audit:rust
+
+  # Advisory only: lints with the newest stable instead of the pinned toolchain, so new clippy
+  # lints show up here a week or more before they could block anything. A failure is the cue to
+  # fix (or allow) the lint and then bump `channel` in rust-toolchain.toml. Runs weekly and on
+  # demand, never on PRs, and never fails the workflow.
+  rust-latest:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    env:
+      # Overrides rust-toolchain.toml for every cargo/rustc call in this job.
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Rust (latest stable)
+        run: rustup toolchain install stable --profile minimal --component clippy && rustc --version && cargo clippy --version
+
+      - name: Clippy (latest stable)
+        run: npm run lint:rust
 
   ts:
     if: github.event_name != 'schedule'
