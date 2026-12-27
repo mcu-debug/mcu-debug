@@ -173,13 +173,14 @@ fn convert_to_internal_disasm_request(req: &DisassembleRequest) -> Option<Disasm
             start_addr.checked_add(offset as u64)?
         };
     }
-
+    let offset: i64 = req.arguments.offset.unwrap_or(0) as i64;
     let instr_offset = req.arguments.instructionOffset.unwrap_or(0) as i64;
     let instr_count = req.arguments.instructionCount as u64;
 
     Some(DisasmRequest {
         memory_reference: base_addr,
         start_addr,
+        offset: offset,
         instr_offset,
         instr_count,
         seq_id: req.seq,

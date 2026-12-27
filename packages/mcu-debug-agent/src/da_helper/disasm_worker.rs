@@ -113,39 +113,43 @@ fn serve_disassembly_requests(
         debug_println!("Worker processing request: {:?}", req);
         let obj_info = obj_info_.as_ref();
         let global_file_table = obj_info.map(|info| &info.file_table);
+        let start_addr = req.start_addr.strict_add_signed(req.offset);
 
-        let before = if req.instr_offset < 0 {
-            req.instr_offset.unsigned_abs() as usize
+        // Calculate the total number of instructions to fetch, including any offset adjustments
+        // We then have to return what was actually requested, adjusting for any instruction offset
+        // let num_instructions = req.instr_count + req.instr_offset.abs() as u64;
+        let num_instructions = if req.instr_offset > 0 {
+            req.instr_count + req.instr_offset as u64
+        } else if req.instr_offset.abs() as u64 > req.instr_count {
+            req.instr_offset.abs() as u64
+        } else {
+            req.instr_count
+        };
+
+        // 'before' is the number of instructions to fetch before the start address
+        let before: u64 = if req.instr_offset < 0 {
+            req.instr_offset.unsigned_abs() as u64
         } else {
             0
         };
 
-        // Calculate after section size. If before >= instr_count, we need to expand
-        // the window to include the target instruction. This can happen when VSCode
-        // makes an invalid request (e.g., instructionCount=50, offset=-250).
-        // We expand the window rather than clamping to maintain correct scroll behavior.
-        let after = if before >= req.instr_count as usize {
-            // Invalid request: target would be outside the window
-            // Expand window to include target at correct position
-            debug_println!(
-                "WARNING: instructionOffset {} exceeds instructionCount {}, expanding window",
-                req.instr_offset,
-                req.instr_count
-            );
-            // Give them the full instructionCount for the after section
-            req.instr_count as usize
+        // 'after' is the number of instructions to fetch after the start address
+        let after: u64 = if req.instr_offset >= 0 {
+            num_instructions
+        } else if req.instr_count > req.instr_offset.abs() as u64 {
+            req.instr_count - req.instr_offset.abs() as u64
         } else {
-            req.instr_count as usize - before
+            0
         };
 
         debug_println!(
-            "DEBUG: target=0x{:x}, before={}, after={}, total_returned={}",
-            req.start_addr,
+            "DEBUG: target=0x{:x}, before={}, after={}, num_instructions={}",
+            start_addr,
             before,
             after,
-            before + after
+            num_instructions,
         );
-        let window = listing.get_window(req.start_addr, before, after);
+        let window = listing.get_window(start_addr, before as usize, after as usize);
         debug_println!(
             "DEBUG: window.len()={}, first={}, last={}",
             window.len(),
@@ -160,7 +164,20 @@ fn serve_disassembly_requests(
         );
         let mut func_table: HashMap<u32, String> = HashMap::new();
         let mut file_table: HashMap<u32, String> = HashMap::new();
-        for instr in &window {
+        let slice_start = if req.instr_offset < 0 {
+            0
+        } else {
+            req.instr_offset as u64
+        };
+        let slice_end = slice_start + req.instr_count as u64;
+        debug_println!(
+            "DEBUG: slice_start={}, slice_end={}, window.len()={}",
+            slice_start,
+            slice_end,
+            window.len()
+        );
+        let ret_slice = &window[slice_start as usize..slice_end as usize];
+        for instr in ret_slice {
             let func_id = instr.function_id.get();
             let file_id = instr.file_id.get();
             if func_id >= 0 && !func_table.contains_key(&(func_id as u32)) {
@@ -175,7 +192,7 @@ fn serve_disassembly_requests(
                 file_table.insert(file_id as u32, file_name);
             }
         }
-        let ser_instructions: Vec<SerInstruction> = window.iter().map(SerInstruction::from_assembly_line).collect();
+        let ser_instructions: Vec<SerInstruction> = ret_slice.iter().map(SerInstruction::from_assembly_line).collect();
         let response = DisasmResponse::new(req.seq_id, file_table, func_table, ser_instructions);
         let response_json = serde_json::to_string(&response).unwrap();
         if let Err(e) = transport::write_json_locked(&serde_json::from_str(&response_json).unwrap()) {
@@ -220,7 +237,7 @@ impl SerInstruction {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, io::Write};
+    use std::fs;
 
     use super::*;
     use crate::da_helper::get_assembly::{AssemblyLine, AssemblyListing};
@@ -280,16 +297,7 @@ mod tests {
                     fs::create_dir_all(parent).expect("Failed to create output directory");
                 }
                 let mut fd = fs::File::create(out_path).expect("Failed to create output file");
-                for line in &listing.lines {
-                    if line.function_id.get() >= 0 && line.offset_in_function == 0 {
-                        // This is the first instruction of a function, add a separator line for readability
-                        let func_name = listing.blocks[line.function_id.get() as usize].name.clone();
-                        fd.write_all(format!("\n// Function: {}\n", func_name).as_bytes())
-                            .expect("Failed to write function header");
-                    }
-                    fd.write_all(format!("{}\n", line.format_bytes()).as_bytes())
-                        .expect("Failed to write line");
-                }
+                listing.write_listing_fd(&mut fd);
                 fd.sync_all().expect("Failed to flush output file");
                 println!("Disassembly written to {}", out_path);
             }

@@ -53,7 +53,8 @@
       ],
       "env": {
         "RUST_BACKTRACE": "1",
-        "PROD_MCU_DEBUG_HELPER": "0"
+        "PROD_MCU_DEBUG_HELPER": "0",
+        //"MDBG_GDB_STARTUP_TIMEOUT": "0"
       },
       "sourceMaps": true,
       "outFiles": [

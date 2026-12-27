@@ -35,7 +35,7 @@ import { GDBDebugSession } from "./gdb-session";
 import { SymbolInformation, SymbolTable, SymbolType, SymbolNode, MemoryRegion } from "./symbols";
 import { TargetArchitecture, TargetInfo, TargetMemoryRegion, TargetMemoryRegions } from "./target-info";
 import { formatAddress, formatAddress32, formatAddress64, parseAddress, parseAddressCleaned } from "../common/utils";
-import { Stdout } from "./gdb-mi/mi-types";
+import { Stderr, Stdout } from "./gdb-mi/mi-types";
 import { SortedArray } from "sorted-array-type";
 import { start } from "node:repl";
 import { DebugHelper } from "./helper";
@@ -144,28 +144,80 @@ export class DisassemblyAdapterNew {
         const rsp = await this.debugHelper.disassemble(args);
         const funcTable = rsp.func_table;
         const fileTable = rsp.file_table;
-        const instrs = rsp.instructions.map((instr: SerInstruction) => {
-            const func = funcTable[instr.f] ? this.formatSym(funcTable[instr.f], instr.o) : undefined;
-            const el = typeof instr.el === "number" && typeof instr.sl === "number" ? (instr.el - instr.sl > 5 ? instr.sl + 5 : instr.el) : undefined; // limit the max line range to 5 for better UI display, can be adjusted as needed
+        // We fake how VSCode displays disassembled instructions by combining opcode bytes and instruction text into a single string.
+        // You have to give instructionBytes separately if you want VSCode to display them correctly.
+        if (this.debugDisassembly) {
+            this.session.handleMsg(Stderr, "Disassembling instructions from daHelper");
+            this.session.handleMsg(Stderr, "File table: " + JSON.stringify(fileTable));
+            this.session.handleMsg(Stderr, "Function table: " + JSON.stringify(funcTable));
+        }
+        let foundAnchor = false;
+        const instrs = rsp.instructions.map((instr: SerInstruction, count: number) => {
+            if (this.debugDisassembly) {
+                this.session.handleMsg(Stderr, `${count + 1}: ` + JSON.stringify(instr));
+                const currAddr = parseAddress("0x" + instr.a);
+                if (currAddr === parseAddress(args.memoryReference) + BigInt(args.offset ?? 0)) {
+                    foundAnchor = true;
+                }
+                if (count !== 0) {
+                    const prev = rsp.instructions[count - 1];
+                    if (prev.a && parseAddress("0x" + prev.a) > currAddr) {
+                        this.session.handleMsg(Stderr, `Error: instruction addresses out of order: prev=0x${prev.a}, curr=0x${instr.a}`);
+                    }
+                }
+            }
+            const fName = funcTable[instr.f];
+            const func = this.formatSym(fName, instr.o);
+            const sl = typeof instr.sl === "number" && instr.sl >= 0 ? instr.sl : undefined;
+            // If el and sl are separated by too many lines, we clamp el to be at most 8 lines after sl.
+            const el = sl !== undefined && typeof instr.el === "number" && instr.el >= sl ? Math.min(instr.el, sl + 7) : undefined;
+            const maxInstrBytes = 16;
+            const useInstr = instr.b.padEnd(maxInstrBytes) + " " + (instr.i ?? "");
             const pvtInstr: DebugProtocol.DisassembledInstruction = {
                 // pvtAddress: parseAddress("0x" + instr.a),
-                //pvtOpcodes: instr.b,
+                // pvtOpcodes: instr.b,
                 // pvtIsData: instr.i.startsWith("."),
                 address: dasmFormatAddress(parseAddress("0x" + instr.a)),
-                instruction: (instr.b ?? "") + "\t    " + (instr.i ?? ""),
-                instructionBytes: func ?? "",
-                // instructionBytes: instr.b,
-                symbol: func,
-                location: { path: typeof instr.F === "number" && instr.F >= 0 ? fileTable[instr.F] : undefined },
-                line: typeof instr.sl === "number" && instr.sl >= 0 ? instr.sl : undefined,
-                endLine: el,
-                // If an instruction starts with a dot, it is something like ".word 0x12345678" which is actually data,
-                // not an instruction, so we mark it as "invalid" for presentation hint to let the UI show it differently.
-                // This is a heuristic, but it works for many common cases of data intermixed with code in embedded firmware.
-                presentationHint: !instr.i || instr.i.startsWith(".") ? "invalid" : "normal",
+                instruction: useInstr,
+                instructionBytes: func,
+                // symbol: fName,
             };
+            // Only output the fields that have info to cut down on bandwidth over the transport
+
+            // If an instruction starts with a dot, it is something like ".word 0x12345678" which is actually data,
+            // not an instruction, so we mark it as "invalid" for presentation hint to let the UI show it differently.
+            // This is a heuristic, but it works for many common cases of data intermixed with code in embedded firmware.
+            // The disassembler also uses a dumy instruction "<invalid instr>" for padding to satisfy the instructionCount
+            if (!instr.i || instr.i.startsWith(".") || instr.i === "<invalid instr>") {
+                pvtInstr.presentationHint = "invalid";
+            }
+            if (typeof instr.F === "number" && instr.F >= 0) {
+                pvtInstr.location = { path: fileTable[instr.F] };
+                if (sl !== undefined) {
+                    pvtInstr.line = sl;
+                    if (el !== undefined && el !== sl) {
+                        pvtInstr.endLine = el;
+                    }
+                }
+            }
             return pvtInstr;
         });
+
+        if (this.debugDisassembly) {
+            if (!foundAnchor && !args.instructionOffset) {
+                // When there is an instructionOffset, it honestly might not part of the instructions returned
+                this.session.handleMsg(Stderr, `Error: anchor instruction not found in disassembly window`);
+            }
+            if (instrs.length != args.instructionCount) {
+                this.session.handleMsg(Stderr, `Error: expected ${args.instructionCount} instructions, but got ${instrs.length}`);
+            }
+            this.session.handleMsg(Stderr, `Dasm request: ${JSON.stringify(args)}`);
+            let count = 1;
+            for (const instr of instrs) {
+                this.session.handleMsg(Stderr, `${count}: ` + JSON.stringify(instr));
+                count++;
+            }
+        }
 
         response.body = {
             instructions: instrs,

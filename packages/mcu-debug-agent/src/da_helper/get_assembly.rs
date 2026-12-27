@@ -12,13 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use crate::debug_println;
+use crate::{debug, debug_println};
 use regex::Regex;
 use std::cell::Cell;
+use std::env;
 use std::error::Error;
 use std::io::{BufRead, BufReader};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
+use std::{fs, io::Write};
 
 /// We use objdump to get assembly with addresses but no source info.
 /// This module helps parse that assembly output and creates a linear list as well
@@ -186,7 +189,7 @@ impl AssemblyListing {
     ///
     /// The target instruction is always included as the first instruction of the "after" section.
     pub fn get_window(&self, target_addr: u64, before: usize, after: usize) -> Vec<AssemblyLine> {
-        let mut result: Vec<AssemblyLine> = Vec::with_capacity(before + after);
+        let mut result: Vec<AssemblyLine> = Vec::with_capacity((before + after) as usize);
         let dummy_instr = AssemblyLine::new(0, String::new(), String::from("<invalid instr>"), String::new(), -1, 0);
 
         // 1. Find the instruction at or immediately before the target_addr
@@ -224,7 +227,7 @@ impl AssemblyListing {
                 } else {
                     start_addr
                 };
-                while before_instrs.len() < before {
+                while before_instrs.len() < before as usize {
                     // pad with dummy instructions if we don't have enough
                     let mut tmp = dummy_instr.duplicate();
                     tmp.address = tmp_addr.saturating_sub(2); // arbitrary address. TODO: Use minimum instruction size for the architecture to calculate a more realistic address
@@ -329,6 +332,19 @@ impl AssemblyListing {
         }
         debug_println!("get_window: returning {} instructions", result.len());
         result
+    }
+
+    pub fn write_listing_fd(&self, fd: &mut std::fs::File) {
+        for line in &self.lines {
+            if line.function_id.get() >= 0 && line.offset_in_function == 0 {
+                // This is the first instruction of a function, add a separator line for readability
+                let func_name = self.blocks[line.function_id.get() as usize].name.clone();
+                fd.write_all(format!("\n// Function: {}\n", func_name).as_bytes())
+                    .expect("Failed to write function header");
+            }
+            fd.write_all(format!("{}\n", line.format_bytes()).as_bytes())
+                .expect("Failed to write line");
+        }
     }
 }
 
@@ -436,6 +452,18 @@ pub fn get_disasm_from_objdump(objdump_path: &str, elf_path: &str) -> Result<Ass
 
     if current_block.line_count() > 0 {
         listing.blocks.push(current_block);
+    }
+
+    if debug::is_debug_disasm() {
+        let tmp_path = env::temp_dir();
+        let tmp_dir = tmp_path.join("mcu-debug");
+        let elf_base_name = Path::new(&elf_path).file_name().unwrap_or_default().to_string_lossy();
+        fs::create_dir_all(&tmp_dir)?;
+        let out_path = tmp_dir.join(elf_base_name.to_string() + ".disasm");
+        let mut fd = fs::File::create(out_path.as_path()).expect("Failed to create output file");
+        listing.write_listing_fd(&mut fd);
+        fd.sync_all().expect("Failed to flush output file");
+        debug_println!("Disassembly written to {}", out_path.display());
     }
 
     Ok(listing)

@@ -140,6 +140,12 @@ export class DebugHelper {
             if (this.session.args.debugFlags?.anyFlags) {
                 args.push("--debug");
             }
+            if (this.session.args.debugFlags?.debugDisassembly) {
+                args.push("--debug-disasm");
+            }
+            if (process.env.MDBG_DAHELPER_WAIT === "1") {
+                args.push("--wait-for-attach");
+            }
             const rttConfig = this.session.args.rttConfig;
             const needRtt = rttConfig?.enabled && (rttConfig.address === "auto" || !rttConfig.address);
             if (needRtt) {
@@ -171,6 +177,9 @@ export class DebugHelper {
                 // this.session.handleMsg(Stderr, `Helper process exited with code ${code}`);
             });
             this.helperProcess.on("spawn", () => {
+                if (this.session.args.debugFlags?.anyFlags) {
+                    this.session.handleMsg(Stdout, `Helper process spawned with PID ${this.helperProcess!.pid}`);
+                }
                 this.startTime = Date.now();
             });
         } catch (error) {

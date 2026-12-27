@@ -68,7 +68,16 @@ export class GdbInstance extends EventEmitter {
         // software can cause significant delays in process startup, so we want to be tolerant of that as well.
         // One user measured 20 (+/- 2) seconds startup time for GDB on Windows with IT forced antivirus, which is
         // unfortunately not uncommon, other have reported > 10 secs
-        const maxSeconds = os.platform() === "win32" ? 120 : 20;
+
+        const getTimeoutSeconds = () => {
+            const envOverride = process.env["MDBG_GDB_STARTUP_TIMEOUT"];
+            if (envOverride !== undefined) {
+                const envOverrideSeconds = Math.max(parseInt(envOverride), 0);
+                return envOverrideSeconds ? envOverrideSeconds : 24 * 60 * 60;
+            }
+            return os.platform() === "win32" ? 120 : 20;
+        };
+        const maxSeconds = getTimeoutSeconds();
         const start = Date.now();
         let msgTime = start;
         this.startupTimer = setInterval(() => {

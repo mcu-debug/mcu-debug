@@ -33,6 +33,8 @@ use crate::da_helper::memory::MemoryRegion;
 use crate::da_helper::protocol::{self, rtt_found_notification};
 use crate::da_helper::request_handler;
 use crate::da_helper::symbols::{Symbol, SymbolScope, SymbolType};
+use crate::debug::is_debug;
+use crate::debug::is_debug_disasm;
 use crate::{debug, debug_println};
 
 #[derive(Args, Debug)]
@@ -51,6 +53,13 @@ pub struct DaHelperArgs {
     /// Enable debug output
     #[arg(short = 'd', long = "debug", default_value_t = false)]
     pub debug: bool,
+
+    #[arg(short = 'D', long = "debug-disasm", default_value_t = false)]
+    pub debug_disasm: bool,
+
+    /// Wait for debugger to attach before proceeding
+    #[arg(long = "wait-for-attach", default_value_t = false)]
+    pub wait_for_attach: bool,
 
     /// Path(s) to ELF file(s) to analyze
     #[arg(required = true, num_args = 1..)]
@@ -263,6 +272,25 @@ fn load_elf_info(path: &str, transport: &mut impl Transport, timing: bool) -> Re
     let obj_file = object::File::parse(&*mmap)?;
     if timing {
         eprintln!("  ⏱️  File open + mmap + parse: {:.2?}", start.elapsed());
+    }
+
+    if is_debug() || is_debug_disasm() {
+        match &obj_file {
+            object::File::Elf32(elf) => {
+                for header in elf.elf_program_headers() {
+                    debug_println!("Program header: {:?}", header);
+                }
+            }
+            object::File::Elf64(elf) => {
+                for header in elf.elf_program_headers() {
+                    debug_println!("Program header: {:?}", header);
+                }
+            }
+            _ => debug_println!(
+                "Elf LMA/VMA extraction via program headers requires an ELF file '{}'.",
+                path
+            ),
+        }
     }
 
     let mut info = ObjectInfo::new();
@@ -540,7 +568,18 @@ fn demangle(raw_name_opt: Option<String>) -> String {
 
 pub fn run(args: DaHelperArgs) -> Result<()> {
     // Initialize global debug flag
-    debug::set_debug(args.debug);
+    if args.debug || args.debug_disasm {
+        debug::set_debug(args.debug);
+        if args.debug_disasm {
+            debug::set_debug_disasm(args.debug_disasm, args.elf_files[0].as_str());
+        }
+        if args.wait_for_attach {
+            eprintln!("Waiting for debugger to attach...");
+            while args.wait_for_attach {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+        }
+    }
 
     // TODO: Support multiple ELF files - for now just use the first one
     let path = args.elf_files[0].clone();

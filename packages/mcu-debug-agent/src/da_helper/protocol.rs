@@ -24,6 +24,7 @@ pub struct DisasmRequest {
     // instruction address from a breakpoint, or something we returned as a valid instruction address
     // in a previous response.
     pub memory_reference: u64,
+    pub offset: i64,     // Byte offset to apply to start_addr
     pub start_addr: u64, // This the the memory_reference plus/minus any byte offset
     pub instr_offset: i64,
     pub instr_count: u64,
