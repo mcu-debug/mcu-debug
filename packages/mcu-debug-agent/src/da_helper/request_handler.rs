@@ -180,7 +180,7 @@ fn convert_to_internal_disasm_request(req: &DisassembleRequest) -> Option<Disasm
     Some(DisasmRequest {
         memory_reference: base_addr,
         start_addr,
-        offset: offset,
+        offset,
         instr_offset,
         instr_count,
         seq_id: req.seq,

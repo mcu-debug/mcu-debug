@@ -575,7 +575,10 @@ pub fn run(args: DaHelperArgs) -> Result<()> {
         }
         if args.wait_for_attach {
             eprintln!("Waiting for debugger to attach...");
-            while args.wait_for_attach {
+            // Once attached, set `waiting` to false in the debugger to continue. The volatile read
+            // keeps the compiler from assuming it never changes.
+            let waiting = true;
+            while unsafe { std::ptr::read_volatile(&waiting) } {
                 std::thread::sleep(std::time::Duration::from_millis(500));
             }
         }

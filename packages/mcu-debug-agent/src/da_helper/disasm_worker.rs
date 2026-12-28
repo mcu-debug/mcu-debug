@@ -114,22 +114,22 @@ fn serve_disassembly_requests(
         debug_println!("Worker processing request: {:?}", req);
         let obj_info = obj_info_.as_ref();
         let global_file_table = obj_info.map(|info| &info.file_table);
-        let start_addr = req.start_addr.strict_add_signed(req.offset);
+        let start_addr = req.start_addr; // Already includes the byte offset
 
         // Calculate the total number of instructions to fetch, including any offset adjustments
         // We then have to return what was actually requested, adjusting for any instruction offset
         // let num_instructions = req.instr_count + req.instr_offset.abs() as u64;
         let num_instructions = if req.instr_offset > 0 {
             req.instr_count + req.instr_offset as u64
-        } else if req.instr_offset.abs() as u64 > req.instr_count {
-            req.instr_offset.abs() as u64
+        } else if req.instr_offset.unsigned_abs() > req.instr_count {
+            req.instr_offset.unsigned_abs()
         } else {
             req.instr_count
         };
 
         // 'before' is the number of instructions to fetch before the start address
         let before: u64 = if req.instr_offset < 0 {
-            req.instr_offset.unsigned_abs() as u64
+            req.instr_offset.unsigned_abs()
         } else {
             0
         };
@@ -137,8 +137,8 @@ fn serve_disassembly_requests(
         // 'after' is the number of instructions to fetch after the start address
         let after: u64 = if req.instr_offset >= 0 {
             num_instructions
-        } else if req.instr_count > req.instr_offset.abs() as u64 {
-            req.instr_count - req.instr_offset.abs() as u64
+        } else if req.instr_count > req.instr_offset.unsigned_abs() {
+            req.instr_count - req.instr_offset.unsigned_abs()
         } else {
             0
         };
@@ -170,7 +170,7 @@ fn serve_disassembly_requests(
         } else {
             req.instr_offset as u64
         };
-        let slice_end = slice_start + req.instr_count as u64;
+        let slice_end = slice_start + req.instr_count;
         debug_println!(
             "DEBUG: slice_start={}, slice_end={}, window.len()={}",
             slice_start,
@@ -277,6 +277,28 @@ mod tests {
         );
         let json_str = serde_json::to_string_pretty(&s).unwrap();
         println!("{}", json_str);
+    }
+
+    /// When there are fewer real instructions before the target than requested, the padding
+    /// must go below the lowest real address and not overlap the real instructions.
+    #[test]
+    fn get_window_before_padding_is_ascending() {
+        let mut listing = AssemblyListing::new();
+        // Insert out of address order, like objdump can do with multiple sections
+        for addr in [0x100c, 0x1010, 0x1000, 0x1004, 0x1008, 0x1014] {
+            listing.insert_line(AssemblyLine::new(
+                addr,
+                String::new(),
+                "nop".to_string(),
+                String::new(),
+                -1,
+                0,
+            ));
+        }
+
+        let window = listing.get_window(0x100c, 6, 2);
+        let addrs: Vec<u64> = window.iter().map(|instr| instr.address).collect();
+        assert_eq!(addrs, [0xffa, 0xffc, 0xffe, 0x1000, 0x1004, 0x1008, 0x100c, 0x1010]);
     }
 
     #[test]

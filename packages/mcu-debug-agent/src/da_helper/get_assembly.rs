@@ -161,6 +161,12 @@ pub struct DummyStore {
     dummy_instrs: std::collections::HashMap<u64, Rc<AssemblyLine>>,
 }
 
+impl Default for DummyStore {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl DummyStore {
     pub fn new() -> Self {
         Self {
@@ -217,7 +223,7 @@ impl AssemblyListing {
     ///
     /// The target instruction is always included as the first instruction of the "after" section.
     pub fn get_window(&self, target_addr: u64, before: usize, after: usize) -> Vec<Rc<AssemblyLine>> {
-        let mut result: Vec<Rc<AssemblyLine>> = Vec::with_capacity((before + after) as usize);
+        let mut result: Vec<Rc<AssemblyLine>> = Vec::with_capacity(before + after);
         let dummy_instr_size = 2; // arbitrary size, TODO: Use minimum instruction size for the architecture to calculate a more realistic address
         let mut dummy_store = DummyStore::new();
 
@@ -250,12 +256,9 @@ impl AssemblyListing {
                             .clone()
                     })
                     .collect();
-                let mut tmp_addr = if !before_instrs.is_empty() {
-                    before_instrs[0].address
-                } else {
-                    start_addr
-                };
-                while before_instrs.len() < before as usize {
+                // before_instrs is still in descending order here, so the lowest address is the last one
+                let mut tmp_addr = before_instrs.last().map_or(start_addr, |instr| instr.address);
+                while before_instrs.len() < before {
                     // pad with dummy instructions if we don't have enough
                     tmp_addr = tmp_addr.saturating_sub(dummy_instr_size);
                     before_instrs.push(dummy_store.get_dummy_instr(tmp_addr));
