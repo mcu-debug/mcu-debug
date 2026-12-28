@@ -157,6 +157,34 @@ impl Default for AssemblyListing {
     }
 }
 
+pub struct DummyStore {
+    dummy_instrs: std::collections::HashMap<u64, Rc<AssemblyLine>>,
+}
+
+impl DummyStore {
+    pub fn new() -> Self {
+        Self {
+            dummy_instrs: std::collections::HashMap::new(),
+        }
+    }
+
+    pub fn get_dummy_instr(&mut self, address: u64) -> Rc<AssemblyLine> {
+        self.dummy_instrs
+            .entry(address)
+            .or_insert_with(|| {
+                Rc::new(AssemblyLine::new(
+                    address,
+                    String::new(),
+                    String::from("<invalid instr>"),
+                    String::new(),
+                    -1,
+                    0,
+                ))
+            })
+            .clone()
+    }
+}
+
 impl AssemblyListing {
     pub fn new() -> Self {
         Self {
@@ -188,9 +216,10 @@ impl AssemblyListing {
     /// - Instructions `before + 1` to `before + after - 1` are after the target
     ///
     /// The target instruction is always included as the first instruction of the "after" section.
-    pub fn get_window(&self, target_addr: u64, before: usize, after: usize) -> Vec<AssemblyLine> {
-        let mut result: Vec<AssemblyLine> = Vec::with_capacity((before + after) as usize);
-        let dummy_instr = AssemblyLine::new(0, String::new(), String::from("<invalid instr>"), String::new(), -1, 0);
+    pub fn get_window(&self, target_addr: u64, before: usize, after: usize) -> Vec<Rc<AssemblyLine>> {
+        let mut result: Vec<Rc<AssemblyLine>> = Vec::with_capacity((before + after) as usize);
+        let dummy_instr_size = 2; // arbitrary size, TODO: Use minimum instruction size for the architecture to calculate a more realistic address
+        let mut dummy_store = DummyStore::new();
 
         // 1. Find the instruction at or immediately before the target_addr
         // range(..=target_addr) gives us everything up to the target, .next_back() is the closest
@@ -212,14 +241,13 @@ impl AssemblyListing {
                     .take(before)
                     .map(|(_, inst)| *inst)
                     .collect();
-                let mut before_instrs: Vec<AssemblyLine> = before_indices
+                let mut before_instrs: Vec<Rc<AssemblyLine>> = before_indices
                     .iter()
                     .map(|ix| {
                         self.lines
                             .get(*ix)
                             .expect("index from addr_map should always be valid in lines vector")
-                            .as_ref()
-                            .duplicate()
+                            .clone()
                     })
                     .collect();
                 let mut tmp_addr = if !before_instrs.is_empty() {
@@ -229,10 +257,8 @@ impl AssemblyListing {
                 };
                 while before_instrs.len() < before as usize {
                     // pad with dummy instructions if we don't have enough
-                    let mut tmp = dummy_instr.duplicate();
-                    tmp.address = tmp_addr.saturating_sub(2); // arbitrary address. TODO: Use minimum instruction size for the architecture to calculate a more realistic address
-                    before_instrs.push(tmp);
-                    tmp_addr = tmp_addr.saturating_sub(2);
+                    tmp_addr = tmp_addr.saturating_sub(dummy_instr_size);
+                    before_instrs.push(dummy_store.get_dummy_instr(tmp_addr));
                 }
 
                 // Reverse them back to chronological order
@@ -250,13 +276,12 @@ impl AssemblyListing {
                     .range(after_start_addr..)
                     .take(after)
                     .map(|(_, inst)| *inst);
-                let mut after_instrs: Vec<AssemblyLine> = after_instrs
+                let mut after_instrs: Vec<Rc<AssemblyLine>> = after_instrs
                     .map(|ix| {
                         self.lines
                             .get(ix)
                             .expect("index from addr_map should always be valid in lines vector")
-                            .as_ref()
-                            .duplicate()
+                            .clone()
                     })
                     .collect();
                 let mut tmp_addr = if !after_instrs.is_empty() {
@@ -266,10 +291,8 @@ impl AssemblyListing {
                 };
                 while after_instrs.len() < after {
                     // pad with dummy instructions if we don't have enough
-                    let mut tmp = dummy_instr.duplicate();
-                    tmp.address = tmp_addr + 2; // arbitrary address. TODO: Use minimum instruction size for the architecture to calculate a more realistic address
-                    after_instrs.push(tmp);
-                    tmp_addr += 2;
+                    tmp_addr += dummy_instr_size;
+                    after_instrs.push(dummy_store.get_dummy_instr(tmp_addr));
                 }
 
                 result.extend(after_instrs);
@@ -281,10 +304,8 @@ impl AssemblyListing {
             // Create 'before' dummy instructions (target will be the last of these)
             let mut tmp_addr = target_addr;
             for _ in 0..before {
-                tmp_addr = tmp_addr.saturating_sub(2);
-                let mut tmp = dummy_instr.duplicate();
-                tmp.address = tmp_addr;
-                result.push(tmp);
+                tmp_addr = tmp_addr.saturating_sub(dummy_instr_size);
+                result.push(dummy_store.get_dummy_instr(tmp_addr));
             }
             result.reverse(); // Put them in chronological order
 
@@ -294,13 +315,12 @@ impl AssemblyListing {
                 if first_addr > target_addr {
                     // Get real instructions starting from the first address
                     let after_instrs = self.addr_map.range(first_addr..).take(after).map(|(_, inst)| *inst);
-                    let after_instrs: Vec<AssemblyLine> = after_instrs
+                    let after_instrs: Vec<Rc<AssemblyLine>> = after_instrs
                         .map(|ix| {
                             self.lines
                                 .get(ix)
                                 .expect("index from addr_map should always be valid in lines vector")
-                                .as_ref()
-                                .duplicate()
+                                .clone()
                         })
                         .collect();
 
@@ -308,13 +328,11 @@ impl AssemblyListing {
                     let gap = (first_addr.saturating_sub(target_addr)) / 2;
                     let mut tmp_addr = target_addr;
                     for _ in 0..gap.min(after as u64) {
-                        tmp_addr += 2;
+                        tmp_addr += dummy_instr_size;
                         if tmp_addr >= first_addr {
                             break;
                         }
-                        let mut tmp = dummy_instr.duplicate();
-                        tmp.address = tmp_addr;
-                        result.push(tmp);
+                        result.push(dummy_store.get_dummy_instr(tmp_addr));
                     }
 
                     result.extend(after_instrs);
@@ -324,10 +342,8 @@ impl AssemblyListing {
             // Final padding if we still don't have enough
             let mut tmp_addr = result.last().map(|l| l.address).unwrap_or(target_addr);
             while result.len() < before + after {
-                tmp_addr += 2;
-                let mut tmp = dummy_instr.duplicate();
-                tmp.address = tmp_addr;
-                result.push(tmp);
+                tmp_addr += dummy_instr_size;
+                result.push(dummy_store.get_dummy_instr(tmp_addr));
             }
         }
         debug_println!("get_window: returning {} instructions", result.len());

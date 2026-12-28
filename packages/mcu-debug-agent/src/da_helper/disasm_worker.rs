@@ -21,6 +21,7 @@ use crate::da_helper::protocol::{disassembly_ready_notification, DisasmRequest};
 use crate::debug_println;
 use serde_json;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::{mpsc::Receiver, Arc};
 use std::time::Instant;
 
@@ -221,7 +222,7 @@ impl DisasmResponse {
 }
 
 impl SerInstruction {
-    pub fn from_assembly_line(instr: &AssemblyLine) -> Self {
+    pub fn from_assembly_line(instr: &Rc<AssemblyLine>) -> Self {
         Self {
             a: format!("{:x}", instr.address),
             b: instr.bytes.clone(),
@@ -310,7 +311,7 @@ mod tests {
     #[test]
     fn test_get_window_instruction_offset() {
         let path = "../../mylfs/proj_cm4.elf";
-        let listing = match get_disasm_from_objdump("arm-none-eabi-objdump", path) {
+        let listing = &match get_disasm_from_objdump("arm-none-eabi-objdump", path) {
             Ok(l) => l,
             Err(e) => {
                 eprintln!("Failed to load disassembly: {}", e);

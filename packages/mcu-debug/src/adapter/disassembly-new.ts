@@ -162,7 +162,7 @@ export class DisassemblyAdapterNew {
                 if (count !== 0) {
                     const prev = rsp.instructions[count - 1];
                     if (prev.a && parseAddress("0x" + prev.a) > currAddr) {
-                        this.session.handleMsg(Stderr, `Error: instruction addresses out of order: prev=0x${prev.a}, curr=0x${instr.a}`);
+                        this.session.handleMsg(Stderr, `Warning: instruction addresses out of order: prev=0x${prev.a}, curr=0x${instr.a}, different memory regions?`);
                     }
                 }
             }
