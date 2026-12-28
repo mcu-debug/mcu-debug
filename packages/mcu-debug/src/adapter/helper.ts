@@ -134,7 +134,7 @@ export class DebugHelper {
             const objdumpPath = getObjdumpPath(this.session.args);
 
             const args = ["da-helper", "--objdump-path", objdumpPath];
-            if (process.env.PROD_MCU_DEBUG_HELPER === "1") {
+            if (process.env.PROD_MCU_DEBUG_HELPER === "1" || this.session.args.debugFlags?.debugDisassembly) {
                 args.push("--timing");
             }
             if (this.session.args.debugFlags?.anyFlags) {

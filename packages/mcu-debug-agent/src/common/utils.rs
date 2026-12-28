@@ -60,9 +60,8 @@ pub fn canonicalize_path(source_path: &str) -> String {
     let mut final_path = canonical.to_string_lossy().replace('\\', "/");
 
     // Windows Drive Letter Normalization (C:/ not c:/)
-    if cfg!(windows) && final_path.chars().nth(1) == Some(':') {
-        let drive = final_path.chars().next().unwrap().to_uppercase();
-        final_path = format!("{}:{}", drive, &final_path[1..]);
+    if cfg!(windows) {
+        final_path = uppercase_drive_letter(final_path);
     }
 
     // UNC Path Normalization (//SERVER/SHARE/path)
@@ -78,9 +77,32 @@ pub fn canonicalize_path(source_path: &str) -> String {
     final_path
 }
 
-pub fn is_absolute_path(path: &str) -> bool {
-    let path = Path::new(path);
-    path.is_absolute()
+/// Does the path start with a drive letter (`C:`)? Purely textual, so it gives the same answer on every host.
+fn has_drive_letter(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+}
+
+/// `c:/foo` -> `C:/foo`. Anything without a drive letter is returned unchanged.
+fn uppercase_drive_letter(mut path: String) -> String {
+    if has_drive_letter(&path) {
+        path[..1].make_ascii_uppercase();
+    }
+    path
+}
+
+/// Join a path from debug info to the directory it is relative to. A path that is already rooted is
+/// returned unchanged. The ELF may have been built on another OS, so both Unix and Windows roots are
+/// recognized regardless of the host.
+pub fn join_debug_path(base: &str, path: &str) -> String {
+    if base.is_empty() || path.starts_with(['/', '\\']) || has_drive_letter(path) {
+        return path.to_string();
+    }
+    if base.ends_with(['/', '\\']) {
+        format!("{}{}", base, path)
+    } else {
+        format!("{}/{}", base, path)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -119,5 +141,48 @@ pub fn nodejs_arch() -> &'static str {
         "aarch64" => "arm64",
         "x86" => "ia32",
         other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drive_letter_is_uppercased_without_an_extra_colon() {
+        let fix = |p: &str| uppercase_drive_letter(p.to_string());
+        assert_eq!(fix("c:/Users/me/main.c"), "C:/Users/me/main.c");
+        assert_eq!(fix("C:/Users/me/main.c"), "C:/Users/me/main.c");
+        assert_eq!(fix("/home/me/main.c"), "/home/me/main.c");
+        assert_eq!(fix(""), "");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn canonicalize_path_keeps_a_single_drive_colon() {
+        assert_eq!(canonicalize_path("c:\\no_such_dir\\main.c"), "C:/no_such_dir/main.c");
+    }
+
+    #[test]
+    fn relative_debug_paths_are_joined_to_their_base() {
+        assert_eq!(
+            join_debug_path("C:/Users/me/app", "../mtb_shared/cy_gpio.h"),
+            "C:/Users/me/app/../mtb_shared/cy_gpio.h"
+        );
+        assert_eq!(join_debug_path("/src/app", "main.c"), "/src/app/main.c");
+        assert_eq!(join_debug_path("/src/app/", "main.c"), "/src/app/main.c");
+        assert_eq!(join_debug_path("", "main.c"), "main.c");
+    }
+
+    #[test]
+    fn rooted_debug_paths_ignore_the_base() {
+        for path in [
+            "/usr/include/stdio.h",
+            "C:/inc/stdio.h",
+            "c:\\inc\\stdio.h",
+            "\\\\server\\share\\a.h",
+        ] {
+            assert_eq!(join_debug_path("/src/app", path), path);
+        }
     }
 }

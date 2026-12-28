@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 use std::{borrow::Cow, fs, rc::Rc};
 
 use crate::common::transport::{StdioTransport, Transport};
-use crate::common::utils::{is_absolute_path, CanonicalPath};
+use crate::common::utils::{join_debug_path, CanonicalPath};
 use crate::da_helper::disasm_worker;
 use crate::da_helper::elf_items::ObjectInfo;
 use crate::da_helper::memory::MemoryRegion;
@@ -394,13 +394,16 @@ fn load_elf_info(path: &str, transport: &mut impl Transport, timing: bool) -> Re
         // with any file -- essentially become global
         let is_compiler_generated = unit_file_name.starts_with("<") && unit_file_name.ends_with(">");
 
-        if !is_compiler_generated && !is_absolute_path(&unit_file_name) {
-            if let Some(comp_dir_attr) = unit.comp_dir.as_ref() {
-                if let Ok(comp_dir_cow) = comp_dir_attr.to_string_lossy() {
-                    let comp_dir = comp_dir_cow.as_ref();
-                    unit_file_name = format!("{}/{}", comp_dir, unit_file_name);
-                }
-            }
+        // Relative paths in this unit, including those in its line table, are relative to this directory
+        let comp_dir = unit
+            .comp_dir
+            .as_ref()
+            .and_then(|d| d.to_string_lossy().ok())
+            .map(|cow| cow.into_owned())
+            .unwrap_or_default();
+
+        if !is_compiler_generated {
+            unit_file_name = join_debug_path(&comp_dir, &unit_file_name);
         }
         let canonical_unit_file_name: CanonicalPath = CanonicalPath::new(&unit_file_name);
 
@@ -431,20 +434,19 @@ fn load_elf_info(path: &str, transport: &mut impl Transport, timing: bool) -> Re
                                 let mut p = String::new();
                                 let dir_idx = fe.directory_index();
 
-                                // Get directory path
-                                if let Some(dir_attr) = header.directory(dir_idx) {
-                                    if let Some(dir_str) = dwarf_attr_to_string(&dwarf, &unit, dir_attr) {
-                                        p.push_str(&dir_str);
-                                        p.push('/');
-                                    }
-                                }
-
                                 // Get file name
                                 if let Some(file_str) = dwarf_attr_to_string(&dwarf, &unit, fe.path_name()) {
                                     p.push_str(&file_str);
                                 }
 
-                                info.file_table.intern(p)
+                                // Prepend the directory path, which can itself be relative to comp_dir
+                                if let Some(dir_attr) = header.directory(dir_idx) {
+                                    if let Some(dir_str) = dwarf_attr_to_string(&dwarf, &unit, dir_attr) {
+                                        p = join_debug_path(&dir_str, &p);
+                                    }
+                                }
+
+                                info.file_table.intern(join_debug_path(&comp_dir, &p))
                             } else {
                                 0 // Unknown
                             }
