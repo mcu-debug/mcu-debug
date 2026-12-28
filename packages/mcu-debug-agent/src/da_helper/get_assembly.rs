@@ -370,7 +370,7 @@ impl AssemblyListing {
 pub fn get_disasm_from_objdump(objdump_path: &str, elf_path: &str) -> Result<AssemblyListing, Box<dyn Error>> {
     // Spawn objdump and stream its stdout to avoid allocating the whole output
     let mut command = Command::new(objdump_path);
-    command.args(["-Cd", elf_path]).stdout(Stdio::piped());
+    command.args(["-Cdw", elf_path]).stdout(Stdio::piped());
     crate::common::process::suppress_console_window(&mut command);
     let mut child = command.spawn()?;
 
