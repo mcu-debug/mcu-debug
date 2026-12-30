@@ -46,7 +46,7 @@ For full installation guides, advanced configurations, and architecture details,
 
 ## MCU-Debug: Next generation Cortex-Debug
 
-If you are currently using `cortex-debug`, you're already ready to use MCU-Debug. It maintains full backward compatibility with all your existing `launch.json` configurations under the `"cortex-debug"` type, while introducing game-changing features for modern development. Integration with AI agents and remote development was the special focus
+If you are currently using `cortex-debug`, you're already ready to use MCU-Debug. Most of your existing `launch.json` configurations will work once you change `"type"` from `"cortex-debug"` to `"mcu-debug"`. Both extensions can be installed side by side, so you can switch back and forth at any time. MCU-Debug keeps what you are used to while introducing game-changing features for modern development. Integration with AI agents and remote development was the special focus
 
 *   **Standard Embedded Debug Features:** All the common features you would expect for of an embedded C/C++ development environment. With support for Rust data structures as well.
 *   **Remote Development:** First class support for `remote development` with WSL2, Docker, and ssh. Suppoert for `Apple Container` coming
@@ -137,7 +137,7 @@ Use your existing `cortex-debug` configurations and simply change the `"type"` t
   "configurations": [
     {
       "name": "Debug STM32 (MCU-Debug)",
-      "type": "mcu-debug", // Or "cortex-debug" for drop-in compatibility
+      "type": "mcu-debug", // Was "cortex-debug". Change it back to use the Cortex-Debug extension
       "request": "launch",
       "servertype": "openocd",
       "executable": "./build/firmware.elf",

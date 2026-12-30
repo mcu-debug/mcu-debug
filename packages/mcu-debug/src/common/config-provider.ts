@@ -687,6 +687,9 @@ export class McuDebugConfigurationProviderBase {
                 this.setOsSpecficConfigSetting(config, targetPlatform, "serverpath", "qemupath");
                 break;
             case "jlink":
+                // Until v0.2.2 our package.json declared this as `jlinkGDBServerPath`. Honor that name too, ahead of cortex-debug's
+                this.setOsSpecficConfigSetting_(config, "mcu-debug", targetPlatform, "serverpath", "JLinkGDBServerPath");
+                this.setOsSpecficConfigSetting_(config, "mcu-debug", targetPlatform, "serverpath", "jlinkGDBServerPath");
                 this.setOsSpecficConfigSetting(config, targetPlatform, "serverpath", "JLinkGDBServerPath");
                 break;
             case "openocd":

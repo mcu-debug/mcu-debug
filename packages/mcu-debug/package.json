@@ -164,7 +164,7 @@
       {
         "title": "MCU Debug: GDB Server Paths",
         "properties": {
-          "mcu-debug.jlinkGDBServerPath": {
+          "mcu-debug.JLinkGDBServerPath": {
             "type": [
               "string",
               "null"
@@ -172,29 +172,29 @@
             "default": null,
             "description": "Path to the J-Link GDB Server. If not set, the extension will look in the system path."
           },
-          "mcu-debug.jlinkGDBServerPath.linux": {
+          "mcu-debug.JLinkGDBServerPath.linux": {
             "type": [
               "string",
               "null"
             ],
             "default": null,
-            "description": "Path to the J-Link GDB Server. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.jlinkGDBServerPath' is set. Do not set both the base property and the OS-specific property simultaneously."
+            "description": "Path to the J-Link GDB Server. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.JLinkGDBServerPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           },
-          "mcu-debug.jlinkGDBServerPath.osx": {
+          "mcu-debug.JLinkGDBServerPath.osx": {
             "type": [
               "string",
               "null"
             ],
             "default": null,
-            "description": "Path to the J-Link GDB Server. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.jlinkGDBServerPath' is set. Do not set both the base property and the OS-specific property simultaneously."
+            "description": "Path to the J-Link GDB Server. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.JLinkGDBServerPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           },
-          "mcu-debug.jlinkGDBServerPath.windows": {
+          "mcu-debug.JLinkGDBServerPath.windows": {
             "type": [
               "string",
               "null"
             ],
             "default": null,
-            "description": "Path to the J-Link GDB Server. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.jlinkGDBServerPath' is set. Do not set both the base property and the OS-specific property simultaneously."
+            "description": "Path to the J-Link GDB Server. If not set, the extension will look in the system path.. VSCode silently ignores this property if 'mcu-debug.JLinkGDBServerPath' is set. Do not set both the base property and the OS-specific property simultaneously."
           },
           "mcu-debug.openocdPath": {
             "type": [

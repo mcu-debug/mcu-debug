@@ -50,7 +50,7 @@ function generateConfiguration() {
 
     // Group 3: GDB Server Paths
     const serverProperties = {
-        ...createPlatformProps("jlinkGDBServerPath", "Path to the J-Link GDB Server. If not set, the extension will look in the system path."),
+        ...createPlatformProps("JLinkGDBServerPath", "Path to the J-Link GDB Server. If not set, the extension will look in the system path."),
         ...createPlatformProps("openocdPath", "Path to the OpenOCD executable. If not set, the extension will look in the system path."),
         ...createPlatformProps("pyocdPath", "Path to the PyOCD executable. If not set, the extension will look in the system path."),
         ...createPlatformProps("stlinkPath", "Path to the ST-Link GDB Server. If not set, the extension will look in the system path."),

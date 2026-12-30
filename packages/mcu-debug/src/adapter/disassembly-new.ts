@@ -166,13 +166,21 @@ export class DisassemblyAdapterNew {
                     }
                 }
             }
+            const maxInstrBytes = 8 * 3 - 1;
+            const formatInstrBytes = (b: string) => {
+                if (!b) {
+                    b = "";
+                }
+                // split bytes into pairs for readability
+                b = b.match(/.{1,2}/g)?.join(" ") ?? "";
+                return b.padEnd(maxInstrBytes);
+            };
             const fName = funcTable[instr.f];
             const func = this.formatSym(fName, instr.o);
             const sl = typeof instr.sl === "number" && instr.sl >= 0 ? instr.sl : undefined;
             // If el and sl are separated by too many lines, we clamp el to be at most 8 lines after sl.
             const el = sl !== undefined && typeof instr.el === "number" && instr.el >= sl ? Math.min(instr.el, sl + 7) : undefined;
-            const maxInstrBytes = 16;
-            const useInstr = instr.b.padEnd(maxInstrBytes) + " " + (instr.i ?? "");
+            const useInstr = formatInstrBytes(instr.b) + "  " + (instr.i ?? "");
             const pvtInstr: DebugProtocol.DisassembledInstruction = {
                 // pvtAddress: parseAddress("0x" + instr.a),
                 // pvtOpcodes: instr.b,
