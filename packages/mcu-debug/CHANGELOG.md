@@ -5,7 +5,7 @@
 ## [Unreleased]
 
 
-## [v0.2.3] - 2026-12-??
+## [v0.2.3] - 2026-12-30
 
 - **Chore**: There have been a spate of security updates by various open source software modules (TypeScript, JavaScript and Rust) we rely on. Those are now integrated into our extensions. Thanks to GitHub for reporting these.
 - **News**: After 0.2.2 was released, we tested our extensions with **Antigravity and it worked**. We also tested VSCode remoting (WSL, Docker) and it worked. The debug experience was idententical to VSCode. We also tried **Cursor** and it worked fine. However Cursor's performance in WSL seems a bit lagging compared to VSCode/Antigravity where I couldn't even tell that I am in a remote environment. Cursor also did not auto-install the proxy extension automatically like the other IDEs. It appears that cursor does not support Extension Packs

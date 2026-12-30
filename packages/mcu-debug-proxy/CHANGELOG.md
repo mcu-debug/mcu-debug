@@ -8,7 +8,7 @@ matching `mcu-debug-agent` binary automatically). For debugger changes, see the 
 
 ## [Unreleased]
 
-## [v0.2.3] - 2026-12-20
+## [v0.2.3] - 2026-12-30
 
 - No user visible changes, just the README file updated to remove ancient information that doesn't apply anymore.
 
