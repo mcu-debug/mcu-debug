@@ -3,7 +3,7 @@
   "publisher": "mcu-debug",
   "version": "0.2.3",
   "preview": true,
-  "description": "A debugger and debug adapter for MCUs",
+  "description": "Embedded debugger for VS Code, the command line, CI and AI agents. Works with any MCU that has a GDB server. Works locally, in WSL, containers and over SSH",
   "displayName": "MCU-Debug",
   "keywords": [
     "MCU",
@@ -11,6 +11,7 @@
     "MCU-Debug",
     "ARM",
     "RISC-V",
+    "Embedded",
     "debugger"
   ],
   "homepage": "https://github.com/mcu-debug/mcu-debug#readme",
