@@ -4520,7 +4520,7 @@
     "test": "npm run test:unit"
   },
   "devDependencies": {
-    "@flatten-js/interval-tree": "^2.0.3",
+    "@flatten-js/interval-tree": "^2.1.1",
     "@mcu-debug/shared": "*",
     "@types/hasbin": "^1.2.2",
     "@types/node": "^22.20.8",
